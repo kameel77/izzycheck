@@ -90,6 +90,46 @@ describe("validateVinRequest", () => {
         `firstRegistrationDate ${String(firstRegistrationDate)} powinna być odrzucona`,
       );
     }
+    assert.equal(
+      validateVinRequest({ vin: syntheticVin(), vehicleCondition: "used", firstRegistrationDate: "2017-11-15", productionYear: "" }).ok,
+      false,
+      "pusty string w opcjonalnym productionYear powinien być odrzucony",
+    );
+    assert.equal(
+      validateVinRequest({ vin: syntheticVin(), vehicleCondition: "new", productionYear: "2026", firstRegistrationDate: "" }).ok,
+      false,
+      "pusty string w opcjonalnym firstRegistrationDate powinien być odrzucony",
+    );
+  });
+
+  test("productionYear nie może być późniejszy niż rok pierwszej rejestracji", () => {
+    assert.equal(
+      validateVinRequest({
+        vin: syntheticVin(),
+        vehicleCondition: "used",
+        firstRegistrationDate: "2017-11-15",
+        productionYear: "2018",
+      }).ok,
+      false,
+    );
+    assert.equal(
+      validateVinRequest({
+        vin: syntheticVin(),
+        vehicleCondition: "new",
+        productionYear: "2026",
+        firstRegistrationDate: "2025-12-31",
+      }).ok,
+      false,
+    );
+    assert.equal(
+      validateVinRequest({
+        vin: syntheticVin(),
+        vehicleCondition: "used",
+        firstRegistrationDate: "2018-01-10",
+        productionYear: "2017",
+      }).ok,
+      true,
+    );
   });
 
   test("country i language są opcjonalne; PL/pl (bez względu na wielkość liter) przechodzi", () => {

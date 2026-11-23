@@ -64,11 +64,15 @@ describe("AudatexValuationAdapter.identifyVehicle", () => {
     assert.equal(result.classificationXml, classificationXml);
   });
 
-  test("fault 'brak dopasowania' i 'nie został dopasowany w bazie danych IBS' (HTTP 500) to VinNotFoundError bez VIN w komunikacie", async () => {
+  test("fault 'brak dopasowania' i 'dopasowany w bazie danych IBS' (także encje/wielkość liter, HTTP 500) to VinNotFoundError bez VIN w komunikacie", async () => {
     const vin = syntheticVin();
-    const ibsMismatchXml = `<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><soap:Fault><faultcode>soap:Server</faultcode><faultstring>Server was unable to process request. ---&gt; Pojazd nie został dopasowany w bazie danych IBS do odpowiedniego pojazdu (może to być inny silnik lub kW, inne wyposażenie/poziom wyposażenia, inna data pierwszej rejestracji itp.)</faultstring></soap:Fault></soap:Body></soap:Envelope>`;
+    const ibsEntityVariantXml = `<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><soap:Fault><faultcode>soap:Server</faultcode><faultstring>Server was unable to process request. ---&gt; Pojazd nie zosta&#322; dopasowany w bazie danych ibs</faultstring></soap:Fault></soap:Body></soap:Envelope>`;
 
-    for (const body of [loadFixture("suzuki-not-found.vin.xml"), ibsMismatchXml]) {
+    for (const body of [
+      loadFixture("suzuki-not-found.vin.xml"),
+      loadFixture("ibs-mismatch-not-found.vin.xml"),
+      ibsEntityVariantXml,
+    ]) {
       const calls = stubFetch({ GetCarByVinWs: { status: 500, body } });
 
       await assert.rejects(

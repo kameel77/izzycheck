@@ -91,6 +91,12 @@ export function validateVinRequest(body: unknown): VinRequestValidation {
   if (normalizedCondition === "used" && !parsedFirstReg.value) {
     return { ok: false, message: "Dla pojazdu używanego (used) pole firstRegistrationDate (YYYY-MM-DD) jest wymagane." };
   }
+  if (parsedYear.value && parsedFirstReg.value && Number(parsedYear.value) > Number(parsedFirstReg.value.slice(0, 4))) {
+    return {
+      ok: false,
+      message: "Rok produkcji (productionYear) nie może być późniejszy niż rok pierwszej rejestracji (firstRegistrationDate).",
+    };
+  }
 
   if (country !== undefined && country !== null && !(typeof country === "string" && country.trim().toUpperCase() === "PL")) {
     return { ok: false, message: "Obsługiwany jest wyłącznie kraj PL." };

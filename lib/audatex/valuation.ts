@@ -13,11 +13,29 @@ function cleanEnv(val: string | undefined, defaultVal = ""): string {
   return val.trim().replace(/^["']|["']$/g, "");
 }
 
+function normalizeFaultText(text: string): string {
+  const decoded = text
+    .replace(/&#(\d+);/g, (match, code) => {
+      const cp = Number(code);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (match, hex) => {
+      const cp = parseInt(hex, 16);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+    });
+  return decoded
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[łŁ]/g, "l")
+    .toLowerCase();
+}
+
 function isVinNotFoundFault(errText: string): boolean {
+  const normalized = normalizeFaultText(errText);
   return (
-    errText.includes("brak dopasowania") ||
-    errText.includes("wyszukiwania według numeru VIN") ||
-    errText.includes("nie został dopasowany w bazie danych IBS")
+    normalized.includes("brak dopasowania") ||
+    normalized.includes("wyszukiwania wedlug numeru vin") ||
+    normalized.includes("dopasowany w bazie danych ibs")
   );
 }
 
