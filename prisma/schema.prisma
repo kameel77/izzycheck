@@ -437,12 +437,14 @@ model ApiUsage {
 }
 
 model VinIdentificationCache {
-  vin                  String   @id
+  vin                  String
+  dateKey              String
   ibsCode              String
   fittedEquipmentCodes String   @db.Text // JSON: string[]
   vinXml               String   @db.Text
   classificationXml    String   @db.Text
   fetchedAt            DateTime
 
+  @@id([vin, dateKey])
   @@map("vin_identification_cache")
 }

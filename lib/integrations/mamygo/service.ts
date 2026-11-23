@@ -1,7 +1,8 @@
 import type { ApiUsageOutcome, PrismaClient } from "@prisma/client";
 import { authenticateApiClient } from "../../api-clients/auth.ts";
+import { currentDateWarsaw } from "../../api-clients/month.ts";
 import { parseBearerToken } from "../../api-clients/token.ts";
-import { VinNotFoundError, type VehicleIdentificationRaw } from "../../audatex/types.ts";
+import { VinNotFoundError, type IdentifyVehicleInput, type VehicleIdentificationRaw } from "../../audatex/types.ts";
 import { isRateLimited } from "../../rate-limit.ts";
 import { toExternalVinIdentification } from "./mapper.ts";
 import { validateVinRequest, vinForUsageLog } from "./request.ts";
@@ -16,10 +17,25 @@ const RATE_LIMIT_WINDOW_MS = 60_000;
 
 export interface VinIdentificationDeps {
   db: PrismaClient;
-  identify: (vin: string) => Promise<VehicleIdentificationRaw>;
+  identify: (input: IdentifyVehicleInput) => Promise<VehicleIdentificationRaw>;
   now?: () => Date;
   /** false w trybie mock: fixture nie może trafić do cache ani być z niego czytany. Domyślnie true. */
   useCache?: boolean;
+}
+
+/** Wyznacza daty dla Audatex: dla nowego auta bez firstRegistrationDate wysyła TODAY() w czasie polskim. */
+export function resolveIdentifyDates(
+  input: { productionYear: string | null; firstRegistrationDate: string | null },
+  now: Date = new Date(),
+): { dateOfFirstReg: string; manufactureDate: string; cacheDateKey: string } {
+  const dateOfFirstReg = input.firstRegistrationDate ?? currentDateWarsaw(now);
+  const manufactureDate =
+    input.productionYear && input.productionYear !== dateOfFirstReg.slice(0, 4)
+      ? `${input.productionYear}-01`
+      : dateOfFirstReg;
+  // Dla "new" bez firstRegistrationDate klucz pomija dzień, żeby cache działał między kolejnymi dniami w ramach miesiąca.
+  const cacheDateKey = `${input.firstRegistrationDate ?? "today"}|${manufactureDate.slice(0, 7)}`;
+  return { dateOfFirstReg, manufactureDate, cacheDateKey };
 }
 
 export interface VinIdentificationResponse {
@@ -105,9 +121,14 @@ export async function handleVinIdentification(
     const vin = validation.vin;
     usage.vin = vin;
 
+    const currentNow = now();
+    const { dateOfFirstReg, manufactureDate, cacheDateKey } = resolveIdentifyDates(validation, currentNow);
+
     let raw: VehicleIdentificationRaw;
-    const cached = useCache ? await db.vinIdentificationCache.findUnique({ where: { vin } }) : null;
-    if (cached && now().getTime() - cached.fetchedAt.getTime() < VIN_CACHE_TTL_MS) {
+    const cached = useCache
+      ? await db.vinIdentificationCache.findUnique({ where: { vin_dateKey: { vin, dateKey: cacheDateKey } } })
+      : null;
+    if (cached && currentNow.getTime() - cached.fetchedAt.getTime() < VIN_CACHE_TTL_MS) {
       usage.cacheHit = true;
       raw = {
         ibsCode: cached.ibsCode,
@@ -118,7 +139,7 @@ export async function handleVinIdentification(
     } else {
       const startedAt = Date.now();
       try {
-        raw = await identify(vin);
+        raw = await identify({ vin, dateOfFirstReg, manufactureDate });
       } catch (err) {
         usage.upstreamMs = Date.now() - startedAt;
         if (err instanceof VinNotFoundError) {
@@ -141,16 +162,20 @@ export async function handleVinIdentification(
             fittedEquipmentCodes: JSON.stringify(raw.fittedEquipmentCodes),
             vinXml: raw.vinXml,
             classificationXml: raw.classificationXml,
-            fetchedAt: now(),
+            fetchedAt: currentNow,
           };
-          await db.vinIdentificationCache.upsert({ where: { vin }, create: { vin, ...data }, update: data });
+          await db.vinIdentificationCache.upsert({
+            where: { vin_dateKey: { vin, dateKey: cacheDateKey } },
+            create: { vin, dateKey: cacheDateKey, ...data },
+            update: data,
+          });
         } catch (cacheErr) {
           console.error("[API_VIN_CACHE_ERROR]", scrubbedMessage(cacheErr, vin));
         }
       }
     }
 
-    const body = toExternalVinIdentification(vin, raw, now());
+    const body = toExternalVinIdentification(vin, raw, currentNow);
     usage.httpStatus = 200;
     usage.outcome = "IDENTIFIED";
     usage.billable = true;

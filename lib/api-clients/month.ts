@@ -47,6 +47,12 @@ export function currentMonthWarsaw(now: Date = new Date()): string {
   return `${p.year}-${p.month}`;
 }
 
+/** Bieżąca data (YYYY-MM-DD) w czasie polskim. */
+export function currentDateWarsaw(now: Date = new Date()): string {
+  const p = warsawParts(now);
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
 /** [start, end) miesiąca YYYY-MM w czasie polskim: od 1. dnia 00:00 do 1. dnia następnego miesiąca 00:00. */
 export function monthBoundsWarsaw(month: string): { start: Date; end: Date } {
   const match = MONTH_RE.exec(month);

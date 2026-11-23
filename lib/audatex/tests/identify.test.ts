@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 describe("AudatexValuationAdapter.identifyVehicle", () => {
-  test("woła GetCarByVinWs i GetClassificationByIBSCode ze stałą datą techniczną i zwraca surowe XML-e", async () => {
+  test("woła GetCarByVinWs z przekazaną dateOfFirstReg i GetClassificationByIBSCode z manufactureDate i zwraca surowe XML-e", async () => {
     const vinXml = loadFixture("bmw-420d.vin.xml");
     const classificationXml = loadFixture("bmw-420d.cls.xml");
     const calls = stubFetch({
@@ -45,12 +45,16 @@ describe("AudatexValuationAdapter.identifyVehicle", () => {
       GetClassificationByIBSCode: { status: 200, body: classificationXml },
     });
 
-    const result = await new AudatexValuationAdapter().identifyVehicle(syntheticVin());
+    const result = await new AudatexValuationAdapter().identifyVehicle({
+      vin: syntheticVin(),
+      dateOfFirstReg: "2017-11-15",
+      manufactureDate: "2017-01",
+    });
 
     assert.deepEqual(calls.map((c) => c.action.split("/").pop()), ["GetCarByVinWs", "GetClassificationByIBSCode"]);
-    assert.match(calls[0].body, /<te5:dateOfFirstReg>2012-01-01<\/te5:dateOfFirstReg>/);
+    assert.match(calls[0].body, /<te5:dateOfFirstReg>2017-11-15<\/te5:dateOfFirstReg>/);
     assert.match(calls[1].body, /<IBSCode>965894<\/IBSCode>/);
-    assert.match(calls[1].body, /<ManufacturedYear>2012<\/ManufacturedYear>/);
+    assert.match(calls[1].body, /<ManufacturedYear>2017<\/ManufacturedYear>/);
     assert.match(calls[1].body, /<ManufacturedMonth>01<\/ManufacturedMonth>/);
     assert.equal(calls.some((c) => c.action.endsWith("EvaluateCarFull")), false, "identyfikacja nie wyceniaje auta");
 
@@ -60,20 +64,28 @@ describe("AudatexValuationAdapter.identifyVehicle", () => {
     assert.equal(result.classificationXml, classificationXml);
   });
 
-  test("fault 'brak dopasowania' (HTTP 500) to VinNotFoundError bez VIN w komunikacie", async () => {
+  test("fault 'brak dopasowania' i 'dopasowany w bazie danych IBS' (także encje/wielkość liter, HTTP 500) to VinNotFoundError bez VIN w komunikacie", async () => {
     const vin = syntheticVin();
-    const calls = stubFetch({ GetCarByVinWs: { status: 500, body: loadFixture("suzuki-not-found.vin.xml") } });
+    const ibsEntityVariantXml = `<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><soap:Fault><faultcode>soap:Server</faultcode><faultstring>Server was unable to process request. ---&gt; Pojazd nie zosta&#322; dopasowany w bazie danych ibs</faultstring></soap:Fault></soap:Body></soap:Envelope>`;
 
-    await assert.rejects(
-      () => new AudatexValuationAdapter().identifyVehicle(vin),
-      (err: unknown) => {
-        assert.ok(err instanceof VinNotFoundError);
-        assert.ok(err instanceof NonRetryableError);
-        assert.equal(err.message.includes(vin), false);
-        return true;
-      },
-    );
-    assert.equal(calls.length, 1, "VinNotFoundError nie jest ponawiany");
+    for (const body of [
+      loadFixture("suzuki-not-found.vin.xml"),
+      loadFixture("ibs-mismatch-not-found.vin.xml"),
+      ibsEntityVariantXml,
+    ]) {
+      const calls = stubFetch({ GetCarByVinWs: { status: 500, body } });
+
+      await assert.rejects(
+        () => new AudatexValuationAdapter().identifyVehicle({ vin, dateOfFirstReg: "2017-11-15" }),
+        (err: unknown) => {
+          assert.ok(err instanceof VinNotFoundError);
+          assert.ok(err instanceof NonRetryableError);
+          assert.equal(err.message.includes(vin), false);
+          return true;
+        },
+      );
+      assert.equal(calls.length, 1, "VinNotFoundError nie jest ponawiany");
+    }
   });
 
   test("odpowiedź 200 bez IbsCode to VinNotFoundError", async () => {
@@ -83,13 +95,16 @@ describe("AudatexValuationAdapter.identifyVehicle", () => {
         body: `<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><GetCarByVinWsResponse xmlns="http://TE5.ibs-expert.cz/"><GetCarByVinWsResult/></GetCarByVinWsResponse></soap:Body></soap:Envelope>`,
       },
     });
-    await assert.rejects(() => new AudatexValuationAdapter().identifyVehicle(syntheticVin()), VinNotFoundError);
+    await assert.rejects(
+      () => new AudatexValuationAdapter().identifyVehicle({ vin: syntheticVin(), dateOfFirstReg: "2017-11-15" }),
+      VinNotFoundError,
+    );
   });
 
   test("inny błąd HTTP z Audatex to zwykły NonRetryableError (nie VinNotFoundError)", async () => {
     stubFetch({ GetCarByVinWs: { status: 401, body: "<soap:Fault><faultstring>Access denied</faultstring></soap:Fault>" } });
     await assert.rejects(
-      () => new AudatexValuationAdapter().identifyVehicle(syntheticVin()),
+      () => new AudatexValuationAdapter().identifyVehicle({ vin: syntheticVin(), dateOfFirstReg: "2017-11-15" }),
       (err: unknown) => err instanceof NonRetryableError && !(err instanceof VinNotFoundError),
     );
   });
@@ -97,7 +112,10 @@ describe("AudatexValuationAdapter.identifyVehicle", () => {
   test("tryb mock zwraca fixture bez wywołań sieciowych", async () => {
     process.env.AUDATEX_MOCK_MODE = "true";
     const calls = stubFetch({});
-    const result = await new AudatexValuationAdapter().identifyVehicle(syntheticVin());
+    const result = await new AudatexValuationAdapter().identifyVehicle({
+      vin: syntheticVin(),
+      dateOfFirstReg: "2026-11-23",
+    });
     assert.equal(calls.length, 0);
     assert.equal(result.ibsCode, "965392");
     assert.ok(result.fittedEquipmentCodes.includes("B1T"));

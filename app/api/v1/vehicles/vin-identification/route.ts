@@ -16,7 +16,7 @@ export async function POST(req: Request) {
   const result = await handleVinIdentification(
     {
       db: prisma,
-      identify: (vin) => valuationAdapter.identifyVehicle(vin),
+      identify: (input) => valuationAdapter.identifyVehicle(input),
       // Tryb mock zwraca stały fixture: nie wolno go zapisywać w cache pod prawdziwym VIN.
       useCache: !valuationAdapter.getIsMockMode(),
     },

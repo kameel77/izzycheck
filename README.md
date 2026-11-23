@@ -192,12 +192,25 @@ Nagłówek `Authorization: Bearer <token>`. Tokeny (`izc_` + 32 losowe bajty bas
 ### Żądanie
 
 ```json
-{ "vin": "XXXXXXXXXXXXXXXXX", "country": "PL", "language": "pl" }
+{
+  "vin": "XXXXXXXXXXXXXXXXX",
+  "vehicleCondition": "used",
+  "firstRegistrationDate": "2017-11-15",
+  "productionYear": "2017",
+  "country": "PL",
+  "language": "pl"
+}
 ```
 
 - `vin`: wymagany, po `trim().toUpperCase()` dokładnie 17 znaków `[A-HJ-NPR-Z0-9]`.
+- `vehicleCondition`: wymagany, `"new"` albo `"used"` (case-insensitive).
+- `productionYear`: wymagany dla `vehicleCondition = "new"`, opcjonalny dla `"used"`; **tekst** w formacie `YYYY` (`1900–2100`, liczba np. `2026` daje 400). Nie może być późniejszy niż rok w `firstRegistrationDate`.
+- `firstRegistrationDate`: wymagany dla `vehicleCondition = "used"`, opcjonalny dla `"new"`; format `YYYY-MM-DD` (poprawna data kalendarzowa). Dla `"new"` bez `firstRegistrationDate` do Audatex trafia bieżąca data (`Europe/Warsaw`) w formacie `YYYY-MM-DD`.
+- Pola opcjonalne można pominąć albo przekazać jako `null`; pusty string `""` daje 400.
 - `country`: opcjonalny (domyślnie `PL`), inna wartość niż `PL` daje 400.
 - `language`: opcjonalny (domyślnie `pl`), inna wartość niż `pl` daje 400.
+
+Cache w tabeli `vin_identification_cache` jest kluczowany parą `(vin, dateKey)`, gdzie `dateKey` ma postać `<firstRegistrationDate | "today">|<manufactureYYYY-MM>` (ważność 30 dni). Dzięki temu ten sam VIN z różnymi datami nie dostaje nieaktualnej klasyfikacji, a zapytania `new` bez daty rejestracji korzystają z cache między kolejnymi dniami w ramach miesiąca.
 
 ### Odpowiedź 200
 
@@ -215,7 +228,7 @@ Odpowiedź błędu: `{ "error": "<KOD>", "message": "<opis PL>" }`.
 
 | Status | Kod | Kiedy |
 |---|---|---|
-| 400 | `INVALID_REQUEST` | zły JSON, zły VIN, nieobsługiwany country/language |
+| 400 | `INVALID_REQUEST` | zły JSON, zły VIN, brak/błędny `vehicleCondition`, `productionYear`, `firstRegistrationDate`, nieobsługiwany `country`/`language` |
 | 401 | `UNAUTHORIZED` | brak, nieznany lub nieaktywny token |
 | 404 | `VIN_NOT_FOUND` | Audatex nie rozpoznał VIN |
 | 429 | `RATE_LIMITED` | więcej niż 60 żądań na minutę na klienta API (nagłówek `Retry-After`) |
@@ -231,7 +244,8 @@ VIN trafia do bazy (`api_usage`, cache), ale nie do logów aplikacji.
 ### Ręczny test na realnym Audatex
 
 ```bash
-npx tsx scripts/identify-vin.ts <VIN>
+npx tsx scripts/identify-vin.ts <VIN> new <YYYY> [YYYY-MM-DD]
+npx tsx scripts/identify-vin.ts <VIN> used <YYYY-MM-DD>
 ```
 
 Skrypt czyta `.env`, wypisuje JSON z mappera i nie zapisuje nic do bazy.

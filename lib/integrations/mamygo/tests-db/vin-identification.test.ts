@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, beforeEach, describe, mock, test } from "node:test";
-import { NonRetryableError, VinNotFoundError, type VehicleIdentificationRaw } from "../../../audatex/types.ts";
+import { NonRetryableError, VinNotFoundError, type IdentifyVehicleInput, type VehicleIdentificationRaw } from "../../../audatex/types.ts";
 import { generateApiToken, hashApiToken, tokenPrefixOf } from "../../../api-clients/token.ts";
 import { createOrg, resetDb, testPrisma } from "../../../test-db/helpers.ts";
 import { handleVinIdentification, VIN_CACHE_TTL_MS, VIN_IDENTIFICATION_ENDPOINT } from "../service.ts";
@@ -8,6 +8,8 @@ import { parseVinXml } from "../parse.ts";
 import { loadFixture, syntheticVin } from "../tests/fixtures.ts";
 
 const VIN = syntheticVin("K");
+const VALID_USED_BODY = { vin: VIN, vehicleCondition: "used", firstRegistrationDate: "2017-11-15" };
+const VALID_USED_DATE_KEY = "2017-11-15|2017-11";
 
 beforeEach(async () => {
   await resetDb();
@@ -28,9 +30,9 @@ function fixtureRaw(): VehicleIdentificationRaw {
   };
 }
 
-function stubIdentify(impl: (vin: string) => Promise<VehicleIdentificationRaw> = async () => fixtureRaw()) {
+function stubIdentify(impl: (input: IdentifyVehicleInput) => Promise<VehicleIdentificationRaw> = async () => fixtureRaw()) {
   const fn = mock.fn(impl);
-  return { fn, identify: (vin: string) => fn(vin) };
+  return { fn, identify: (input: IdentifyVehicleInput) => fn(input) };
 }
 
 async function createApiClient(opts: { isActive?: boolean; orgActive?: boolean } = {}) {
@@ -78,7 +80,10 @@ describe("handleVinIdentification: 200 i cache", () => {
     const { fn, identify } = stubIdentify();
     const deps = { db: testPrisma, identify };
 
-    const first = await handleVinIdentification(deps, { authorization, body: { vin: VIN, country: "PL", language: "pl" } });
+    const first = await handleVinIdentification(deps, {
+      authorization,
+      body: { ...VALID_USED_BODY, country: "PL", language: "pl" },
+    });
     assert.equal(first.status, 200);
     const body = first.body as Record<string, unknown>;
     assert.equal(body.vin, VIN);
@@ -87,7 +92,7 @@ describe("handleVinIdentification: 200 i cache", () => {
     assert.equal((body.carFeaturesAdditionalWithId as unknown[]).length, 18);
     assert.equal(fn.mock.callCount(), 1);
 
-    const second = await handleVinIdentification(deps, { authorization, body: { vin: VIN } });
+    const second = await handleVinIdentification(deps, { authorization, body: VALID_USED_BODY });
     assert.equal(second.status, 200);
     assert.deepEqual(second.body, first.body);
     assert.equal(fn.mock.callCount(), 1, "drugie wywołanie nie może odpytywać Audatex");
@@ -106,7 +111,9 @@ describe("handleVinIdentification: 200 i cache", () => {
     assert.equal(typeof rows[0].upstreamMs, "number");
     assert.equal(rows[1].upstreamMs, null);
 
-    const cache = await testPrisma.vinIdentificationCache.findUnique({ where: { vin: VIN } });
+    const cache = await testPrisma.vinIdentificationCache.findUnique({
+      where: { vin_dateKey: { vin: VIN, dateKey: VALID_USED_DATE_KEY } },
+    });
     assert.equal(cache?.ibsCode, "965894");
     assert.equal(JSON.parse(cache!.fittedEquipmentCodes).length, 18);
 
@@ -119,10 +126,41 @@ describe("handleVinIdentification: 200 i cache", () => {
     const { fn, identify } = stubIdentify();
     const deps = { db: testPrisma, identify };
 
-    await handleVinIdentification(deps, { authorization, body: { vin: `  ${VIN.toLowerCase()} ` } });
-    await handleVinIdentification(deps, { authorization, body: { vin: VIN } });
+    await handleVinIdentification(deps, {
+      authorization,
+      body: { vin: `  ${VIN.toLowerCase()} `, vehicleCondition: "used", firstRegistrationDate: "2017-11-15" },
+    });
+    await handleVinIdentification(deps, { authorization, body: VALID_USED_BODY });
     assert.equal(fn.mock.callCount(), 1);
-    assert.deepEqual(fn.mock.calls[0].arguments, [VIN]);
+    assert.deepEqual(fn.mock.calls[0].arguments, [{ vin: VIN, dateOfFirstReg: "2017-11-15", manufactureDate: "2017-11-15" }]);
+  });
+
+  test("new bez firstRegistrationDate przekazuje TODAY() w czasie polskim; new z firstRegistrationDate przekazuje podaną datę", async () => {
+    const { authorization } = await createApiClient();
+    const { fn, identify } = stubIdentify();
+    // 2026-11-23T23:30:00Z to już 2026-11-24 w Europe/Warsaw (UTC+1).
+    const fixedNow = new Date("2026-11-23T23:30:00Z");
+
+    const resNewNoReg = await handleVinIdentification(
+      { db: testPrisma, identify, now: () => fixedNow, useCache: false },
+      { authorization, body: { vin: VIN, vehicleCondition: "new", productionYear: "2025" } },
+    );
+    assert.equal(resNewNoReg.status, 200);
+    assert.deepEqual(fn.mock.calls[0].arguments, [
+      { vin: VIN, dateOfFirstReg: "2026-11-24", manufactureDate: "2025-01" },
+    ]);
+
+    const resNewWithReg = await handleVinIdentification(
+      { db: testPrisma, identify, now: () => fixedNow, useCache: false },
+      {
+        authorization,
+        body: { vin: VIN, vehicleCondition: "new", productionYear: "2026", firstRegistrationDate: "2026-11-10" },
+      },
+    );
+    assert.equal(resNewWithReg.status, 200);
+    assert.deepEqual(fn.mock.calls[1].arguments, [
+      { vin: VIN, dateOfFirstReg: "2026-11-10", manufactureDate: "2026-11-10" },
+    ]);
   });
 
   test("cache starszy niż 30 dni jest odświeżany z Audatex", async () => {
@@ -132,6 +170,7 @@ describe("handleVinIdentification: 200 i cache", () => {
     await testPrisma.vinIdentificationCache.create({
       data: {
         vin: VIN,
+        dateKey: VALID_USED_DATE_KEY,
         ibsCode: "old",
         fittedEquipmentCodes: "[]",
         vinXml: "old",
@@ -141,12 +180,14 @@ describe("handleVinIdentification: 200 i cache", () => {
     });
     const { fn, identify } = stubIdentify(async () => raw);
 
-    const res = await handleVinIdentification({ db: testPrisma, identify, now: () => staleNow }, { authorization, body: { vin: VIN } });
+    const res = await handleVinIdentification({ db: testPrisma, identify, now: () => staleNow }, { authorization, body: VALID_USED_BODY });
 
     assert.equal(res.status, 200);
     assert.equal((res.body as Record<string, unknown>).make, "BMW");
     assert.equal(fn.mock.callCount(), 1);
-    const cache = await testPrisma.vinIdentificationCache.findUniqueOrThrow({ where: { vin: VIN } });
+    const cache = await testPrisma.vinIdentificationCache.findUniqueOrThrow({
+      where: { vin_dateKey: { vin: VIN, dateKey: VALID_USED_DATE_KEY } },
+    });
     assert.equal(cache.ibsCode, "965894");
     assert.equal(cache.fetchedAt.getTime(), staleNow.getTime());
     assert.equal((await usageRows(client.id))[0].cacheHit, false);
@@ -159,6 +200,7 @@ describe("handleVinIdentification: 200 i cache", () => {
     await testPrisma.vinIdentificationCache.create({
       data: {
         vin: VIN,
+        dateKey: VALID_USED_DATE_KEY,
         ibsCode: raw.ibsCode,
         fittedEquipmentCodes: JSON.stringify(raw.fittedEquipmentCodes),
         vinXml: raw.vinXml,
@@ -167,9 +209,66 @@ describe("handleVinIdentification: 200 i cache", () => {
       },
     });
     const { fn, identify } = stubIdentify();
-    const res = await handleVinIdentification({ db: testPrisma, identify, now: () => now }, { authorization, body: { vin: VIN } });
+    const res = await handleVinIdentification({ db: testPrisma, identify, now: () => now }, { authorization, body: VALID_USED_BODY });
     assert.equal(res.status, 200);
     assert.equal(fn.mock.callCount(), 0);
+  });
+
+  test("ten sam VIN z różnymi datami trafia do osobnych wpisów cache i ponownie woła identify", async () => {
+    const { client, authorization } = await createApiClient();
+    const { fn, identify } = stubIdentify();
+    const fixedNow = new Date("2026-11-23T12:00:00Z");
+    const deps = { db: testPrisma, identify, now: () => fixedNow };
+
+    const resUsed = await handleVinIdentification(deps, { authorization, body: VALID_USED_BODY });
+    const resNew = await handleVinIdentification(deps, {
+      authorization,
+      body: { vin: VIN, vehicleCondition: "new", productionYear: "2025" },
+    });
+    const resUsedOtherDate = await handleVinIdentification(deps, {
+      authorization,
+      body: { vin: VIN, vehicleCondition: "used", firstRegistrationDate: "2018-05-10" },
+    });
+
+    assert.equal(resUsed.status, 200);
+    assert.equal(resNew.status, 200);
+    assert.equal(resUsedOtherDate.status, 200);
+    assert.equal(fn.mock.callCount(), 3);
+    assert.deepEqual(
+      fn.mock.calls.map((c) => c.arguments[0]),
+      [
+        { vin: VIN, dateOfFirstReg: "2017-11-15", manufactureDate: "2017-11-15" },
+        { vin: VIN, dateOfFirstReg: "2026-11-23", manufactureDate: "2025-01" },
+        { vin: VIN, dateOfFirstReg: "2018-05-10", manufactureDate: "2018-05-10" },
+      ],
+    );
+    assert.equal(await testPrisma.vinIdentificationCache.count({ where: { vin: VIN } }), 3);
+    const rows = await usageRows(client.id);
+    assert.deepEqual(
+      rows.map((r) => r.cacheHit),
+      [false, false, false],
+    );
+  });
+
+  test("new bez firstRegistrationDate korzysta z cache między kolejnymi dniami w ramach miesiąca", async () => {
+    const { client, authorization } = await createApiClient();
+    const { fn, identify } = stubIdentify();
+    let day = new Date("2026-11-23T12:00:00Z");
+    const deps = { db: testPrisma, identify, now: () => day };
+    const body = { vin: VIN, vehicleCondition: "new", productionYear: "2026" };
+
+    const first = await handleVinIdentification(deps, { authorization, body });
+    day = new Date("2026-11-24T12:00:00Z");
+    const second = await handleVinIdentification(deps, { authorization, body });
+
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 200);
+    assert.equal(fn.mock.callCount(), 1);
+    const rows = await usageRows(client.id);
+    assert.deepEqual(
+      rows.map((r) => r.cacheHit),
+      [false, true],
+    );
   });
 });
 
@@ -180,7 +279,7 @@ describe("handleVinIdentification: błędy Audatex", () => {
       throw new VinNotFoundError();
     });
 
-    const res = await handleVinIdentification({ db: testPrisma, identify }, { authorization, body: { vin: VIN } });
+    const res = await handleVinIdentification({ db: testPrisma, identify }, { authorization, body: VALID_USED_BODY });
 
     assert.equal(res.status, 404);
     assert.equal((res.body as { error: string }).error, "VIN_NOT_FOUND");
@@ -199,7 +298,7 @@ describe("handleVinIdentification: błędy Audatex", () => {
       const { identify } = stubIdentify(async () => {
         throw error;
       });
-      const res = await handleVinIdentification({ db: testPrisma, identify }, { authorization, body: { vin: VIN } });
+      const res = await handleVinIdentification({ db: testPrisma, identify }, { authorization, body: VALID_USED_BODY });
       assert.equal(res.status, 502);
       assert.equal((res.body as { error: string }).error, "UPSTREAM_ERROR");
     }
@@ -216,12 +315,20 @@ describe("handleVinIdentification: błędy Audatex", () => {
   test("500: błąd wewnętrzny (uszkodzony cache) -> INTERNAL_ERROR, nie billable", async () => {
     const { client, authorization } = await createApiClient();
     await testPrisma.vinIdentificationCache.create({
-      data: { vin: VIN, ibsCode: "1", fittedEquipmentCodes: "to-nie-json", vinXml: "x", classificationXml: "x", fetchedAt: new Date() },
+      data: {
+        vin: VIN,
+        dateKey: VALID_USED_DATE_KEY,
+        ibsCode: "1",
+        fittedEquipmentCodes: "to-nie-json",
+        vinXml: "x",
+        classificationXml: "x",
+        fetchedAt: new Date(),
+      },
     });
     const { identify } = stubIdentify();
     mock.method(console, "error", () => {});
     try {
-      const res = await handleVinIdentification({ db: testPrisma, identify }, { authorization, body: { vin: VIN } });
+      const res = await handleVinIdentification({ db: testPrisma, identify }, { authorization, body: VALID_USED_BODY });
       assert.equal(res.status, 500);
       assert.equal((res.body as { error: string }).error, "INTERNAL_ERROR");
     } finally {
@@ -244,8 +351,8 @@ describe("handleVinIdentification: błędy Audatex", () => {
       });
     }
     try {
-      await handleVinIdentification({ db: testPrisma, identify }, { authorization, body: { vin: VIN } });
-      await handleVinIdentification({ db: testPrisma, identify }, { authorization: "Bearer zly", body: { vin: VIN } });
+      await handleVinIdentification({ db: testPrisma, identify }, { authorization, body: VALID_USED_BODY });
+      await handleVinIdentification({ db: testPrisma, identify }, { authorization: "Bearer zly", body: VALID_USED_BODY });
     } finally {
       mock.restoreAll();
     }
@@ -260,7 +367,7 @@ describe("handleVinIdentification: autoryzacja", () => {
     const { fn, identify } = stubIdentify();
     mock.method(console, "warn", () => {});
     try {
-      const res = await handleVinIdentification({ db: testPrisma, identify }, { authorization, body: { vin: VIN } });
+      const res = await handleVinIdentification({ db: testPrisma, identify }, { authorization, body: VALID_USED_BODY });
       assert.equal(res.status, 401);
       assert.equal((res.body as { error: string }).error, "UNAUTHORIZED");
     } finally {
@@ -276,7 +383,7 @@ describe("handleVinIdentification: autoryzacja", () => {
     mock.method(console, "warn", () => {});
     try {
       for (const authorization of [null, "Bearer izc_nieznany", "Token abc", inactiveOrg.authorization]) {
-        const res = await handleVinIdentification({ db: testPrisma, identify }, { authorization, body: { vin: VIN } });
+        const res = await handleVinIdentification({ db: testPrisma, identify }, { authorization, body: VALID_USED_BODY });
         assert.equal(res.status, 401);
       }
     } finally {
@@ -293,7 +400,17 @@ describe("handleVinIdentification: walidacja i limity", () => {
     const deps = { db: testPrisma, identify };
 
     const tooLong = "x".repeat(50);
-    const cases: unknown[] = [{ vin: tooLong }, { vin: VIN, country: "DE" }, { vin: VIN, language: "en" }, null, { vin: 5 }];
+    const cases: unknown[] = [
+      { vin: tooLong, vehicleCondition: "new", productionYear: "2026" },
+      { ...VALID_USED_BODY, country: "DE" },
+      { ...VALID_USED_BODY, language: "en" },
+      null,
+      { vin: 5, vehicleCondition: "new", productionYear: "2026" },
+      { vin: VIN },
+      { vin: VIN, vehicleCondition: "new" },
+      { vin: VIN, vehicleCondition: "used" },
+      { vin: VIN, vehicleCondition: "used", firstRegistrationDate: "2017-11-15", productionYear: "2018" },
+    ];
     for (const body of cases) {
       const res = await handleVinIdentification(deps, { authorization, body });
       assert.equal(res.status, 400);
@@ -321,10 +438,10 @@ describe("handleVinIdentification: walidacja i limity", () => {
     const deps = { db: testPrisma, identify };
 
     for (let i = 0; i < 60; i += 1) {
-      const res = await handleVinIdentification(deps, { authorization: limited.authorization, body: { vin: VIN } });
+      const res = await handleVinIdentification(deps, { authorization: limited.authorization, body: VALID_USED_BODY });
       assert.equal(res.status, 200);
     }
-    const res = await handleVinIdentification(deps, { authorization: limited.authorization, body: { vin: VIN } });
+    const res = await handleVinIdentification(deps, { authorization: limited.authorization, body: VALID_USED_BODY });
     assert.equal(res.status, 429);
     assert.equal((res.body as { error: string }).error, "RATE_LIMITED");
     assert.ok(Number(res.headers?.["Retry-After"]) >= 1);
@@ -337,7 +454,7 @@ describe("handleVinIdentification: walidacja i limity", () => {
     assert.equal(last.billable, false);
     assert.equal(fn.mock.callCount(), 1, "reszta z cache");
 
-    const otherRes = await handleVinIdentification(deps, { authorization: other.authorization, body: { vin: VIN } });
+    const otherRes = await handleVinIdentification(deps, { authorization: other.authorization, body: VALID_USED_BODY });
     assert.equal(otherRes.status, 200);
   });
 
@@ -348,7 +465,7 @@ describe("handleVinIdentification: walidacja i limity", () => {
     try {
       const res = await handleVinIdentification(
         { db: failingDelegate("apiUsage", "create"), identify },
-        { authorization, body: { vin: VIN } },
+        { authorization, body: VALID_USED_BODY },
       );
       assert.equal(res.status, 200);
       assert.equal(errorLog.mock.calls.some((call) => String(call.arguments[0]).includes("API_USAGE_LOG_ERROR")), true);
@@ -365,7 +482,7 @@ describe("handleVinIdentification: walidacja i limity", () => {
     try {
       const res = await handleVinIdentification(
         { db: failingDelegate("apiClient", "update"), identify },
-        { authorization, body: { vin: VIN } },
+        { authorization, body: VALID_USED_BODY },
       );
       assert.equal(res.status, 200);
       assert.equal(errorLog.mock.calls.some((call) => String(call.arguments[0]).includes("API_CLIENT_TOUCH_ERROR")), true);
@@ -399,7 +516,7 @@ describe("handleVinIdentification: walidacja i limity", () => {
     try {
       const res = await handleVinIdentification(
         { db: brokenDb, identify },
-        { authorization: `Bearer ${token}`, body: { vin: VIN } },
+        { authorization: `Bearer ${token}`, body: VALID_USED_BODY },
       );
       assert.equal(res.status, 500);
       assert.equal((res.body as { error: string }).error, "INTERNAL_ERROR");
@@ -423,6 +540,7 @@ describe("handleVinIdentification: tryb mock (useCache=false)", () => {
     await testPrisma.vinIdentificationCache.create({
       data: {
         vin: VIN,
+        dateKey: VALID_USED_DATE_KEY,
         ibsCode: "stary",
         fittedEquipmentCodes: "[]",
         vinXml: "x",
@@ -434,7 +552,7 @@ describe("handleVinIdentification: tryb mock (useCache=false)", () => {
     const deps = { db: testPrisma, identify, useCache: false };
 
     for (let i = 0; i < 2; i += 1) {
-      const res = await handleVinIdentification(deps, { authorization, body: { vin: VIN } });
+      const res = await handleVinIdentification(deps, { authorization, body: VALID_USED_BODY });
       assert.equal(res.status, 200);
       assert.equal((res.body as Record<string, unknown>).make, "BMW", "wynik z identify, nie z cache");
     }
@@ -456,7 +574,7 @@ describe("handleVinIdentification: tryb mock (useCache=false)", () => {
   test("tryb mock nie tworzy wpisu cache dla nowego VIN", async () => {
     const { authorization } = await createApiClient();
     const { identify } = stubIdentify();
-    await handleVinIdentification({ db: testPrisma, identify, useCache: false }, { authorization, body: { vin: VIN } });
+    await handleVinIdentification({ db: testPrisma, identify, useCache: false }, { authorization, body: VALID_USED_BODY });
     assert.equal(await testPrisma.vinIdentificationCache.count(), 0);
   });
 });

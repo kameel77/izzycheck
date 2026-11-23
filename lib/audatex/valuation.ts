@@ -1,7 +1,7 @@
 import { XMLParser } from "fast-xml-parser";
 import { createHash } from "crypto";
 import { escapeXml } from "./xml.ts";
-import { VinValuationInput, ValuationResult, EquipmentItem, NonRetryableError, VinNotFoundError, VehicleIdentificationRaw } from "./types.ts";
+import { VinValuationInput, IdentifyVehicleInput, ValuationResult, EquipmentItem, NonRetryableError, VinNotFoundError, VehicleIdentificationRaw } from "./types.ts";
 import {
   AUDAVIN_GET_CAR_BY_VIN_RESPONSE,
   AUDAVALUATION_EVALUATE_CAR_RESPONSE,
@@ -13,14 +13,30 @@ function cleanEnv(val: string | undefined, defaultVal = ""): string {
   return val.trim().replace(/^["']|["']$/g, "");
 }
 
-/**
- * Stała data techniczna dla identyfikacji po samym VIN: Audatex wymaga daty pierwszej rejestracji,
- * ale (spike) nie zmienia ona wyniku. Ta sama data idzie jako ManufacturedMonth/Year do klasyfikacji.
- */
-const IDENTIFY_FIXED_FIRST_REG = "2012-01-01";
+function normalizeFaultText(text: string): string {
+  const decoded = text
+    .replace(/&#(\d+);/g, (match, code) => {
+      const cp = Number(code);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (match, hex) => {
+      const cp = parseInt(hex, 16);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+    });
+  return decoded
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[łŁ]/g, "l")
+    .toLowerCase();
+}
 
 function isVinNotFoundFault(errText: string): boolean {
-  return errText.includes("brak dopasowania") || errText.includes("wyszukiwania według numeru VIN");
+  const normalized = normalizeFaultText(errText);
+  return (
+    normalized.includes("brak dopasowania") ||
+    normalized.includes("wyszukiwania wedlug numeru vin") ||
+    normalized.includes("dopasowany w bazie danych ibs")
+  );
 }
 
 const xmlParser = new XMLParser({
@@ -76,10 +92,10 @@ export class AudatexValuationAdapter {
   }
 
   /**
-   * Identyfikacja pojazdu po samym VIN (bez wyceny): GetCarByVinWs -> GetClassificationByIBSCode.
+   * Identyfikacja pojazdu po VIN i dacie pierwszej rejestracji (bez wyceny): GetCarByVinWs -> GetClassificationByIBSCode.
    * Zwraca surowe XML-e, żeby dało się je cache'ować; mapowanie na kontrakt robi lib/integrations/mamygo.
    */
-  async identifyVehicle(vin: string): Promise<VehicleIdentificationRaw> {
+  async identifyVehicle(input: IdentifyVehicleInput): Promise<VehicleIdentificationRaw> {
     if (this.isMockMode) {
       const car = this.readCarByVinResult(AUDAVIN_GET_CAR_BY_VIN_RESPONSE);
       return {
@@ -95,7 +111,7 @@ export class AudatexValuationAdapter {
 
     let vinXml: string;
     try {
-      vinXml = await this.fetchCarByVinXml(vin, IDENTIFY_FIXED_FIRST_REG, marketCode, language);
+      vinXml = await this.fetchCarByVinXml(input.vin, input.dateOfFirstReg, marketCode, language);
     } catch (err) {
       if (err instanceof NonRetryableError && err.isVinNotFoundFault) throw new VinNotFoundError();
       throw err;
@@ -104,7 +120,12 @@ export class AudatexValuationAdapter {
     const car = this.readCarByVinResult(vinXml);
     if (!car) throw new VinNotFoundError();
 
-    const classificationXml = await this.fetchClassificationXml(car.ibsCode, IDENTIFY_FIXED_FIRST_REG, marketCode, language);
+    const classificationXml = await this.fetchClassificationXml(
+      car.ibsCode,
+      input.manufactureDate || input.dateOfFirstReg,
+      marketCode,
+      language,
+    );
 
     return {
       ibsCode: car.ibsCode,
