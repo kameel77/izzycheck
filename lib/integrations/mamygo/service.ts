@@ -1,7 +1,8 @@
 import type { ApiUsageOutcome, PrismaClient } from "@prisma/client";
 import { authenticateApiClient } from "../../api-clients/auth.ts";
+import { currentDateWarsaw } from "../../api-clients/month.ts";
 import { parseBearerToken } from "../../api-clients/token.ts";
-import { VinNotFoundError, type VehicleIdentificationRaw } from "../../audatex/types.ts";
+import { VinNotFoundError, type IdentifyVehicleInput, type VehicleIdentificationRaw } from "../../audatex/types.ts";
 import { isRateLimited } from "../../rate-limit.ts";
 import { toExternalVinIdentification } from "./mapper.ts";
 import { validateVinRequest, vinForUsageLog } from "./request.ts";
@@ -16,10 +17,23 @@ const RATE_LIMIT_WINDOW_MS = 60_000;
 
 export interface VinIdentificationDeps {
   db: PrismaClient;
-  identify: (vin: string) => Promise<VehicleIdentificationRaw>;
+  identify: (input: IdentifyVehicleInput) => Promise<VehicleIdentificationRaw>;
   now?: () => Date;
   /** false w trybie mock: fixture nie może trafić do cache ani być z niego czytany. Domyślnie true. */
   useCache?: boolean;
+}
+
+/** Wyznacza daty dla Audatex: dla nowego auta bez firstRegistrationDate wysyła TODAY() w czasie polskim. */
+export function resolveIdentifyDates(
+  input: { productionYear: string | null; firstRegistrationDate: string | null },
+  now: Date = new Date(),
+): { dateOfFirstReg: string; manufactureDate: string } {
+  const dateOfFirstReg = input.firstRegistrationDate ?? currentDateWarsaw(now);
+  const manufactureDate =
+    input.productionYear && input.productionYear !== dateOfFirstReg.slice(0, 4)
+      ? `${input.productionYear}-01`
+      : dateOfFirstReg;
+  return { dateOfFirstReg, manufactureDate };
 }
 
 export interface VinIdentificationResponse {
@@ -118,7 +132,8 @@ export async function handleVinIdentification(
     } else {
       const startedAt = Date.now();
       try {
-        raw = await identify(vin);
+        const { dateOfFirstReg, manufactureDate } = resolveIdentifyDates(validation, now());
+        raw = await identify({ vin, dateOfFirstReg, manufactureDate });
       } catch (err) {
         usage.upstreamMs = Date.now() - startedAt;
         if (err instanceof VinNotFoundError) {

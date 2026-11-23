@@ -192,10 +192,20 @@ Nagłówek `Authorization: Bearer <token>`. Tokeny (`izc_` + 32 losowe bajty bas
 ### Żądanie
 
 ```json
-{ "vin": "XXXXXXXXXXXXXXXXX", "country": "PL", "language": "pl" }
+{
+  "vin": "XXXXXXXXXXXXXXXXX",
+  "vehicleCondition": "used",
+  "firstRegistrationDate": "2017-11-15",
+  "productionYear": "2017",
+  "country": "PL",
+  "language": "pl"
+}
 ```
 
 - `vin`: wymagany, po `trim().toUpperCase()` dokładnie 17 znaków `[A-HJ-NPR-Z0-9]`.
+- `vehicleCondition`: wymagany, `"new"` albo `"used"` (case-insensitive).
+- `productionYear`: wymagany dla `vehicleCondition = "new"`, opcjonalny dla `"used"`; format `YYYY` (`1900–2100`).
+- `firstRegistrationDate`: wymagany dla `vehicleCondition = "used"`, opcjonalny dla `"new"`; format `YYYY-MM-DD` (poprawna data kalendarzowa). Dla `"new"` bez `firstRegistrationDate` do Audatex trafia bieżąca data (`Europe/Warsaw`) w formacie `YYYY-MM-DD`.
 - `country`: opcjonalny (domyślnie `PL`), inna wartość niż `PL` daje 400.
 - `language`: opcjonalny (domyślnie `pl`), inna wartość niż `pl` daje 400.
 
@@ -231,7 +241,8 @@ VIN trafia do bazy (`api_usage`, cache), ale nie do logów aplikacji.
 ### Ręczny test na realnym Audatex
 
 ```bash
-npx tsx scripts/identify-vin.ts <VIN>
+npx tsx scripts/identify-vin.ts <VIN> new <YYYY> [YYYY-MM-DD]
+npx tsx scripts/identify-vin.ts <VIN> used <YYYY-MM-DD>
 ```
 
 Skrypt czyta `.env`, wypisuje JSON z mappera i nie zapisuje nic do bazy.

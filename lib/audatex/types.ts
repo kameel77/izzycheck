@@ -24,6 +24,12 @@ export interface VehicleIdentificationRaw {
   classificationXml: string;
 }
 
+export interface IdentifyVehicleInput {
+  vin: string;
+  dateOfFirstReg: string; // YYYY-MM-DD
+  manufactureDate?: string; // YYYY-MM lub YYYY-MM-DD
+}
+
 export interface VinValuationInput {
   vin: string;
   dateOfFirstReg: string; // YYYY-MM-DD
