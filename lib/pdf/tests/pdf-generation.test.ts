@@ -978,6 +978,27 @@ describe("PDF Generation & View Model Module", () => {
       });
     });
 
+    test("Renders equipment and spec when valuation prices are 0 (fallback without market valuation)", async () => {
+      const { viewModel, tree } = await render({
+        ...mockReport,
+        vehicleSnapshot: {
+          ...mockReport.vehicleSnapshot,
+          newPriceCv: 0,
+          marketPriceCob: 0,
+          technicalValueTh: 0,
+        },
+      });
+      assert.strictEqual(viewModel.marketPriceCob, undefined);
+      assert.strictEqual(viewModel.newPriceCv, undefined);
+      const texts = textsOf(tree);
+      assert.ok(texts.includes("Brak wyceny"));
+      assert.ok(!texts.some((t) => t.startsWith("0 PLN")));
+      assert.ok(!texts.includes("Moduł wyceny nie został wykonany"));
+      assert.ok(texts.some((t) => t.includes("BMW") && t.includes("Seria 4")));
+      assert.ok(texts.some((t) => t.includes("Klimatyzacja automatyczna")));
+      assert.ok(texts.some((t) => t.includes("Pakiet M Sport")));
+    });
+
     test("Renders a claim with missing country and a long equipment list without throwing", async () => {
       const { renderToBuffer } = await import("@react-pdf/renderer");
       const { ReportPdfDocument } = await import("../report-pdf-document.tsx");

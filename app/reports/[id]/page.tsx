@@ -30,6 +30,7 @@ import { sortEquipmentAlphabetically } from "@/lib/reports/equipment";
 import {
   filterRawAttributes,
   formatBodyType,
+  formatCountry,
   formatMandateDescription,
   entryCountLabel,
   claimCountGenitive,
@@ -1016,7 +1017,7 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
                               </span>
                             )}
                             <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 text-xs font-mono text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-transparent">
-                              Kraj: {c.country || "PL"}
+                              Kraj: {formatCountry(c.country)}
                             </span>
                           </div>
                           <p className="text-xs text-slate-500 dark:text-slate-400">Identyfikator rekordu: {c.claimId}</p>

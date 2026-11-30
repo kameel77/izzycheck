@@ -346,7 +346,12 @@ export async function executeReportModule(
           status: "SUCCEEDED",
           isNonRetryable: false,
           errorMessage: null,
-          responseMetadata: JSON.stringify({ ibsCode: valRes.ibsCode, make: valRes.make, model: valRes.model }),
+          responseMetadata: JSON.stringify({
+            ibsCode: valRes.ibsCode,
+            make: valRes.make,
+            model: valRes.model,
+            ...(valRes.valuationUnavailable ? { valuationUnavailable: true } : {}),
+          }),
         },
         true,
         async (tx: any) => {

@@ -85,6 +85,7 @@ export interface ValuationResult {
   standardEquipment: EquipmentItem[];
   optionalEquipment: EquipmentItem[];
   technicalSpec?: VehicleTechnicalSpec;
+  valuationUnavailable?: boolean;
   rawXml?: string;
 }
 
