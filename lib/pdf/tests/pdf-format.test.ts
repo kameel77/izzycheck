@@ -28,6 +28,8 @@ import {
   distributeRow,
   buildTimeline,
   Point,
+  isAonClaim,
+  AON_KPI_SUB,
 } from "../pdf-format.ts";
 
 const nbsp = (s: string) => s.replace(/ /g, " ");
@@ -412,6 +414,27 @@ describe("pdf-format: factual summary and KPI", () => {
       const k = buildClaimsKpi({ claimsHistoryPresentation: "UNAVAILABLE", claimCheckStatus: status, claims: [] });
       assert.deepStrictEqual([k.tone, k.value], ["neutral", "Nie zamówiono"]);
     }
+
+    const aonNoFlag = buildClaimsKpi({
+      claimsHistoryPresentation: "CLAIM_DETAILS_AVAILABLE",
+      claimCheckStatus: "SUCCEEDED",
+      claims: [claim({ isTotalLoss: false, isAon: true })],
+    });
+    assert.deepStrictEqual([aonNoFlag.tone, aonNoFlag.value, aonNoFlag.sub], ["risk", "1 szkoda", AON_KPI_SUB]);
+
+    const aonWithFlag = buildClaimsKpi({
+      claimsHistoryPresentation: "CLAIM_DETAILS_AVAILABLE",
+      claimCheckStatus: "SUCCEEDED",
+      claims: [claim({ isTotalLoss: true, isAon: true })],
+    });
+    assert.deepStrictEqual([aonWithFlag.tone, aonWithFlag.value, aonWithFlag.sub], ["risk", "1 szkoda", AON_KPI_SUB]);
+  });
+
+  test("isAonClaim detects AutoOnline claims by claimId, country, or mandateCode RW", () => {
+    assert.strictEqual(isAonClaim({ claimId: "2026-08-11.AON.1202608117370361" }), true);
+    assert.strictEqual(isAonClaim({ claimId: "2026-08-11.PL.123", country: "AON" }), true);
+    assert.strictEqual(isAonClaim({ claimId: "2026-08-11.DE.123", mandateCode: "RW" }), true);
+    assert.strictEqual(isAonClaim({ claimId: "2026-08-11.PL.123", country: "PL", mandateCode: "D1" }), false);
   });
 
   test("completeness KPI and module dots", () => {

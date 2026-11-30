@@ -999,6 +999,36 @@ describe("PDF Generation & View Model Module", () => {
       assert.ok(texts.some((t) => t.includes("Pakiet M Sport")));
     });
 
+    test("Renders AON suspected total loss notice in KPI box and claim details, and omits it for non-AON claims", async () => {
+      const { viewModel: nonAonVm, tree: nonAonTree } = await render(mockReport);
+      assert.strictEqual(nonAonVm.claims[0].isAon, false);
+      const nonAonTexts = textsOf(nonAonTree);
+      assert.ok(!nonAonTexts.includes("Podejrzenie: szkoda całkowita"));
+      assert.ok(!nonAonTexts.includes("Podejrzenie kwalifikacji szkody przez ubezpieczyciela jako szkoda całkowita."));
+
+      for (const isTotalLoss of [false, true]) {
+        const { viewModel, tree } = await render({
+          ...mockReport,
+          damageClaims: [
+            {
+              ...mockReport.damageClaims[0],
+              claimId: "2026-08-11.AON.1202608117370361",
+              country: "D",
+              isTotalLoss,
+              mandateCode: isTotalLoss ? "RW" : "",
+              mandateDescription: isTotalLoss ? "Aukcja AON – Szkoda całkowita" : "Brak kodu mandatu",
+              damageValue: 0,
+            },
+          ],
+        });
+        assert.strictEqual(viewModel.claims[0].isAon, true);
+        const texts = textsOf(tree);
+        assert.ok(texts.includes("Podejrzenie: szkoda całkowita"));
+        assert.ok(texts.includes("Uwaga!"));
+        assert.ok(texts.includes("Podejrzenie kwalifikacji szkody przez ubezpieczyciela jako szkoda całkowita."));
+      }
+    });
+
     test("Renders a claim with missing country and a long equipment list without throwing", async () => {
       const { renderToBuffer } = await import("@react-pdf/renderer");
       const { ReportPdfDocument } = await import("../report-pdf-document.tsx");

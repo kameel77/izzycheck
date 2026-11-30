@@ -34,6 +34,7 @@ export interface ReportPdfClaimItem {
   damageValue?: number;
   currency: string;
   isTotalLoss: boolean;
+  isAon: boolean;
   mandateCode?: string;
   mandateDescription?: string;
   presentation: DamagePresentationModel;
@@ -131,6 +132,7 @@ export function buildReportPdfViewModel(report: any): ReportPdfViewModel {
       currency: c.currency || "PLN",
       // merged assessments: a total loss in ANY of them is shown (a newer partial estimate must not hide it)
       isTotalLoss: item.isTotalLoss,
+      isAon: item.isAon,
       mandateCode: c.mandateCode,
       mandateDescription: c.mandateDescription,
       presentation,

@@ -37,6 +37,9 @@ import {
   formatDamageGrossRange,
   formatAmount,
   DAMAGE_GROSS_CAPTION,
+  AON_KPI_SUB,
+  AON_SUSPECTED_TOTAL_LOSS_TITLE,
+  AON_SUSPECTED_TOTAL_LOSS_BODY,
 } from "@/lib/pdf/pdf-format";
 import { dedupeRawClaims } from "@/lib/reports/claim-dedup";
 
@@ -326,6 +329,7 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
   const claims = dedup.items;
   const hasProbableClaims = dedup.likelyEventsCount < dedup.entriesCount;
   const hasMergedClaims = dedup.items.some((i) => i.dedupKind === "MERGED");
+  const hasAonClaims = claims.some((i) => i.isAon);
 
   const stdEquipment = snapshot?.standardEquipment ? JSON.parse(snapshot.standardEquipment) : [];
   const optEquipment = snapshot?.optionalEquipment ? JSON.parse(snapshot.optionalEquipment) : [];
@@ -931,7 +935,14 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
                 <AlertTriangle className="h-6 w-6" />
               </div>
               <div className="space-y-1">
-                <h2 className="text-lg font-bold text-red-700 dark:text-red-400">Znaleziono historię szkód</h2>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-lg font-bold text-red-700 dark:text-red-400">Znaleziono historię szkód</h2>
+                  {hasAonClaims && (
+                    <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-[10px] font-black uppercase text-white tracking-wider">
+                      {AON_KPI_SUB}
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-slate-700 dark:text-slate-300">
                   {hasProbableClaims
                     ? `W bazie odnaleziono ${entryCountLabel(dedup.entriesCount)} dla tego pojazdu, prawdopodobnie dotyczące ${claimCountGenitive(dedup.likelyEventsCount)}.`
@@ -1016,6 +1027,11 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
                                 SZKODA CAŁKOWITA
                               </span>
                             )}
+                            {!item.isTotalLoss && item.isAon && (
+                              <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-[10px] font-black uppercase text-white tracking-wider">
+                                {AON_KPI_SUB}
+                              </span>
+                            )}
                             <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 text-xs font-mono text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-transparent">
                               Kraj: {formatCountry(c.country)}
                             </span>
@@ -1070,6 +1086,16 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
                           <span className="font-semibold text-slate-800 dark:text-slate-200">{formatMandateDescription(c.mandateDescription)}</span>
                         </div>
                       </div>
+
+                      {item.isAon && (
+                        <div className="rounded-xl border-2 border-red-300 dark:border-red-500/50 bg-red-50 dark:bg-red-950/40 p-4 flex items-start gap-3">
+                          <AlertTriangle className="h-5 w-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+                          <div className="space-y-0.5">
+                            <p className="text-sm font-bold text-red-700 dark:text-red-300">{AON_SUSPECTED_TOTAL_LOSS_TITLE}</p>
+                            <p className="text-xs font-medium text-red-800 dark:text-red-200">{AON_SUSPECTED_TOTAL_LOSS_BODY}</p>
+                          </div>
+                        </div>
+                      )}
 
                       {item.earlierAssessments.length > 0 && (
                         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-4 space-y-2">

@@ -7,7 +7,7 @@
  */
 import { normalizeDamageAssessment } from "../damage/normalize-damage-assessment.ts";
 import { normalizeZoneCode } from "../damage/audatex-classification.ts";
-import { parseDateMs } from "../pdf/pdf-format.ts";
+import { isAonClaim, parseDateMs } from "../pdf/pdf-format.ts";
 
 // Thresholds are to be calibrated on historical data.
 export const SAME_MIN_SIM = 0.5;
@@ -23,6 +23,8 @@ export interface DedupClaim {
   claimDate?: string | null;
   damageValue?: number | null;
   currency?: string | null;
+  country?: string | null;
+  mandateCode?: string | null;
   isTotalLoss?: boolean | null;
   /** Zone codes 01-27 (zone 00 excluded). */
   zones: string[];
@@ -40,6 +42,8 @@ export interface DedupItem<T extends DedupClaim> {
   dedupKind: DedupKind;
   /** True when ANY merged assessment (primary or earlier) is a total loss: a newer partial estimate must not hide it. */
   isTotalLoss: boolean;
+  /** True when ANY merged assessment (primary or earlier) originates from AutoOnline (AON). */
+  isAon: boolean;
   /** Accident date shown for the item: the primary's, or the shared one from the members. */
   accidentDate?: string;
   /** 1-based display indices of the other items in the same probable cluster. */
@@ -192,6 +196,7 @@ export function dedupeClaims<T extends DedupClaim>(claims: T[]): DedupResult<T> 
     earlierAssessments: g.earlier,
     dedupKind: g.members.length > 1 ? "MERGED" : "SINGLE",
     isTotalLoss: g.members.some((m) => Boolean(m.isTotalLoss)),
+    isAon: g.members.some((m) => isAonClaim(m)),
     accidentDate: g.accidentDate,
     probableWith: (clusterOf.get(i) ?? []).filter((x) => x !== i).map((x) => x + 1),
   }));
