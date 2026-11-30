@@ -14,6 +14,22 @@ function cleanEnv(val: string | undefined, defaultVal = ""): string {
   return val.trim().replace(/^["']|["']$/g, "");
 }
 
+const TOTAL_LOSS_CODES = new Set(["RW", "SE", "A0", "1", "6", "15", "AD", "SP"]);
+
+function nonEmptyText(val: unknown): string | undefined {
+  if (typeof val !== "string" && typeof val !== "number") return undefined;
+  const trimmed = String(val).trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function extractCodes(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map(nonEmptyText).filter((v): v is string => Boolean(v));
+  }
+  const single = nonEmptyText(raw);
+  return single ? [single] : [];
+}
+
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
   trimValues: true,
@@ -173,8 +189,23 @@ export class AudatexHistoryAdapter {
       const vehicle = c["vehicle"] || {};
       const damage = c["damage"] || {};
 
-      const mandateCode = String(assessment["mandate"]?.["code"] || claimInner["technical-control"]?.["code"] || "");
+      const allCodes = [
+        ...extractCodes(assessment["mandate"]?.["code"]),
+        ...extractCodes(c["technical-control"]?.["code"]),
+        ...extractCodes(claimInner["technical-control"]?.["code"]),
+      ];
+      const isTotalLoss = allCodes.some((code) => TOTAL_LOSS_CODES.has(code));
+      const mandateCode = allCodes.find((code) => TOTAL_LOSS_CODES.has(code)) ?? allCodes[0] ?? "";
       const mandateDesc = this.translateMandateCode(mandateCode);
+
+      const rawCountry = nonEmptyText(c["country"]);
+      const aonInsuranceCountry =
+        nonEmptyText(c["insurance"]?.["country"]) ||
+        nonEmptyText(c["specific"]?.["insurance"]?.["country"]);
+      const resolvedCountry =
+        rawCountry?.toUpperCase() === "AON" && aonInsuranceCountry
+          ? aonInsuranceCountry
+          : rawCountry;
 
       const damagePositionsStr = String(assessment["damage-positions"] || "");
       const affectedZones = this.translateDamagePositions(damagePositionsStr, damage);
@@ -220,14 +251,14 @@ export class AudatexHistoryAdapter {
         claimId,
         accidentDate: claimInner["accident-date"] ? String(claimInner["accident-date"]) : undefined,
         creationDate: c["creation"] ? String(c["creation"]) : undefined,
-        country: c["country"] ? String(c["country"]) : undefined,
+        country: resolvedCountry,
         makeModel: vehicle["car-manufacturer"]
           ? `${vehicle["car-manufacturer"]} ${vehicle["car-model"] || ""}`.trim()
           : undefined,
         mileage: vehicle["mileage"] ? parseInt(vehicle["mileage"], 10) : undefined,
         damageValue: damageVal,
-        currency: assessment["currency"] ? String(assessment["currency"]) : "PLN",
-        isTotalLoss: mandateCode === "RW" || mandateCode === "SE" || mandateCode === "A0" || mandateCode === "1" || mandateCode === "6" || mandateCode === "15",
+        currency: nonEmptyText(assessment["currency"]) || "PLN",
+        isTotalLoss,
         mandateCode,
         mandateDescription: mandateDesc,
         affectedZones,
@@ -349,6 +380,10 @@ export class AudatexHistoryAdapter {
       "27": "Belgia: Wandalizm",
       "30": "Belgia: Pożar",
       "40": "Belgia: Kradzież",
+      "AD": "Francja (AGS): Zgłoszenie szkody całkowitej",
+      "AE": "Francja (AGS): Anulowanie szkody całkowitej",
+      "SP": "Francja (AGS): Zgłoszenie szkody całkowitej",
+      "DP": "Francja (AGS): Anulowanie szkody całkowitej",
     };
 
     return dict[code] || `Kod mandatu: ${code}`;

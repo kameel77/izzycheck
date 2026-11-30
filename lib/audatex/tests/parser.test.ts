@@ -65,6 +65,92 @@ describe("Audatex Integration Adapters", () => {
 
     assert.strictEqual(res.claims.length, 2);
     assert.strictEqual(res.claims[0].damageValue, 18450.0);
+    assert.strictEqual(res.claims[1].country, "D");
+    assert.strictEqual(res.claims[1].mandateCode, "RW");
+    assert.strictEqual(res.claims[1].mandateDescription, "Aukcja AON – Szkoda całkowita");
     assert.strictEqual(res.claims[1].isTotalLoss, true);
+  });
+
+  test("Parses AON claim with empty value/currency, insurance country D, and top-level technical-control RW", () => {
+    const aonXml = `<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/">
+      <SOAP-ENV:Body>
+        <ns2:getDetailsResponse xmlns:ns2="urn:HistoryWSDL">
+          <ns2:getDetailsReturn><![CDATA[<claim-history>
+            <result>
+              <claim id="2026-08-11.AON.1202608117370361">
+                <claim>
+                  <accident-date/>
+                </claim>
+                <assessment>
+                  <mandate><code/></mandate>
+                  <currency/>
+                  <damage-value/>
+                </assessment>
+                <vehicle>
+                  <car-manufacturer>MERCEDES-BENZ</car-manufacturer>
+                  <car-model>GLC</car-model>
+                  <mileage>6463</mileage>
+                </vehicle>
+                <country>AON</country>
+                <creation>2026-08-11</creation>
+                <insurance>
+                  <country>D</country>
+                </insurance>
+                <technical-control>
+                  <code>RW</code>
+                </technical-control>
+              </claim>
+            </result>
+          </claim-history>]]></ns2:getDetailsReturn>
+        </ns2:getDetailsResponse>
+      </SOAP-ENV:Body>
+    </SOAP-ENV:Envelope>`;
+
+    const res = (historyAdapter as any).parseGetDetailsXml(aonXml);
+    assert.strictEqual(res.claims.length, 1);
+    assert.strictEqual(res.claims[0].country, "D");
+    assert.strictEqual(res.claims[0].isTotalLoss, true);
+    assert.strictEqual(res.claims[0].mandateCode, "RW");
+    assert.strictEqual(res.claims[0].mandateDescription, "Aukcja AON – Szkoda całkowita");
+    assert.strictEqual(res.claims[0].damageValue, 0);
+    assert.strictEqual(res.claims[0].mileage, 6463);
+  });
+
+  test("Falls back to classification and equipment when EvaluateCarFull fails", async () => {
+    const adapter = new AudatexValuationAdapter();
+    (adapter as any).isMockMode = false;
+    (adapter as any).getCarByVinWs = async () => ({
+      ibsCode: "965392",
+      equipments: ["STD1"],
+      packets: [],
+    });
+    (adapter as any).getClassificationByIBSCode = async () => ({
+      make: "Mercedes-Benz",
+      model: "GLC Coupe",
+      variant: "AMG 63",
+      standardEquipment: [{ code: "S1", name: "ABS", type: "Standard" }],
+      optionalEquipment: [{ code: "O1", name: "Pakiet AMG", type: "Optional" }],
+      technicalSpec: { engineCapacityCm3: 1991, enginePowerKw: 350 },
+    });
+    (adapter as any).evaluateCarFull = async () => {
+      throw new Error("AUDATEX_VALUATION_ERROR: Cannot evaluate");
+    };
+
+    const res = await adapter.evaluateVehicle({
+      vin: "W1NKJ8AB8TF449019",
+      dateOfFirstReg: "2025-07-24",
+      mileage: 6400,
+    });
+
+    assert.strictEqual(res.ibsCode, "965392");
+    assert.strictEqual(res.make, "Mercedes-Benz");
+    assert.strictEqual(res.model, "GLC Coupe");
+    assert.strictEqual(res.standardEquipment.length, 1);
+    assert.strictEqual(res.optionalEquipment.length, 1);
+    assert.strictEqual(res.technicalSpec?.engineCapacityCm3, 1991);
+    assert.strictEqual(res.marketPriceCob, 0);
+    assert.strictEqual(res.newPriceCv, 0);
+    assert.strictEqual(res.technicalValueTh, 0);
+    assert.strictEqual(res.valuationUnavailable, true);
   });
 });

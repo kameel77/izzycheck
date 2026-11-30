@@ -60,7 +60,7 @@ export class AudatexValuationAdapter {
   }
 
   /**
-   * Evaluates vehicle: GetCarByVinWs -> EvaluateCarFull -> GetClassificationByIBSCode
+   * Evaluates vehicle: GetCarByVinWs -> EvaluateCarFull (with graceful fallback) -> GetClassificationByIBSCode
    */
   async evaluateVehicle(input: VinValuationInput): Promise<ValuationResult> {
     if (this.isMockMode) {
@@ -71,7 +71,24 @@ export class AudatexValuationAdapter {
     const language = cleanEnv(input.language || process.env.AUDATEX_LANGUAGE, "PL");
 
     const carVinResult = await this.getCarByVinWs(input, marketCode, language);
-    const evaluationResult = await this.evaluateCarFull(input, carVinResult.ibsCode, carVinResult.equipments, carVinResult.packets, language);
+
+    let evaluationResult = { newPriceCv: 0, marketPriceCob: 0, technicalValueTh: 0 };
+    let valuationUnavailable = false;
+    try {
+      evaluationResult = await this.evaluateCarFull(
+        input,
+        carVinResult.ibsCode,
+        carVinResult.equipments,
+        carVinResult.packets,
+        language
+      );
+    } catch {
+      console.warn(
+        "[AUDATEX_VALUATION_FALLBACK] EvaluateCarFull failed; returning vehicle classification and equipment without market valuation."
+      );
+      valuationUnavailable = true;
+    }
+
     const classificationResult = await this.getClassificationByIBSCode(input, carVinResult.ibsCode, marketCode, language);
 
     return {
@@ -88,6 +105,7 @@ export class AudatexValuationAdapter {
       standardEquipment: classificationResult.standardEquipment,
       optionalEquipment: classificationResult.optionalEquipment,
       technicalSpec: classificationResult.technicalSpec,
+      valuationUnavailable,
     };
   }
 

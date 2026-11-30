@@ -73,6 +73,10 @@ describe("pdf-format: country map", () => {
 
   test("unknown values are shown raw, missing values as Brak danych (no PL default)", () => {
     assert.strictEqual(formatCountry("AON"), "AON");
+    assert.strictEqual(formatCountry("D"), "Niemcy");
+    assert.strictEqual(formatCountry("A"), "Austria");
+    assert.strictEqual(formatCountry("DEO"), "Niemcy");
+    assert.strictEqual(formatCountry("FRH"), "Francja");
     assert.strictEqual(formatCountry(undefined), "Brak danych");
     assert.strictEqual(formatCountry(""), "Brak danych");
     assert.strictEqual(formatCountry("  "), "Brak danych");

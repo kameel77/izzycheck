@@ -295,13 +295,10 @@ export const CHE_GET_DETAILS_RESPONSE = `<SOAP-ENV:Envelope xmlns:SOAP-ENV="http
   <claim id="2024-05-08.AON.1202405082063156">
     <claim>
       <accident-date>2024-05-05</accident-date>
-      <technical-control>
-        <code>RW</code>
-      </technical-control>
     </claim>
     <assessment>
       <mandate>
-        <code>RW</code>
+        <code/>
       </mandate>
       <currency>PLN</currency>
       <damage-value>85200.00</damage-value>
@@ -317,6 +314,12 @@ export const CHE_GET_DETAILS_RESPONSE = `<SOAP-ENV:Envelope xmlns:SOAP-ENV="http
     </vehicle>
     <country>AON</country>
     <creation>2024-05-08</creation>
+    <insurance>
+      <country>D</country>
+    </insurance>
+    <technical-control>
+      <code>RW</code>
+    </technical-control>
     <damage>
       <general>
         <front>Y</front>
