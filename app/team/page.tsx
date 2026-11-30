@@ -65,6 +65,10 @@ export default function TeamManagementPage() {
 
   const [modalLoading, setModalLoading] = useState(false);
   const [modalError, setModalError] = useState("");
+  const [emailNotice, setEmailNotice] = useState<{
+    tone: "success" | "warning";
+    text: string;
+  } | null>(null);
 
   const fetchTeam = async () => {
     setLoading(true);
@@ -167,6 +171,22 @@ export default function TeamManagementPage() {
       if (!res.ok) {
         setModalError(data.error || "Wystąpił błąd podczas zapisywania pracownika.");
       } else {
+        if (data.emailStatus === "sent") {
+          setEmailNotice({
+            tone: "success",
+            text: `Wysłano wiadomość e-mail z danymi dostępowymi do ${form.email}.`,
+          });
+        } else if (data.emailStatus === "skipped") {
+          setEmailNotice({
+            tone: "warning",
+            text: "Konto zapisane, ale e-mail nie został wysłany (brak konfiguracji SMTP). Przekaż hasło ręcznie.",
+          });
+        } else if (data.emailStatus === "failed") {
+          setEmailNotice({
+            tone: "warning",
+            text: "Konto zapisane, ale wysyłka e-maila nie powiodła się. Przekaż hasło ręcznie.",
+          });
+        }
         setShowAddModal(false);
         fetchTeam();
       }
@@ -229,6 +249,32 @@ export default function TeamManagementPage() {
         <div className="flex items-center gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-xs font-medium text-red-600 dark:text-red-400">
           <AlertCircle className="h-5 w-5 shrink-0" />
           <span>{error}</span>
+        </div>
+      )}
+
+      {emailNotice && (
+        <div
+          className={`flex items-center justify-between gap-3 rounded-2xl border p-4 text-xs font-medium ${
+            emailNotice.tone === "success"
+              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+              : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            {emailNotice.tone === "success" ? (
+              <CheckCircle2 className="h-5 w-5 shrink-0" />
+            ) : (
+              <AlertCircle className="h-5 w-5 shrink-0" />
+            )}
+            <span>{emailNotice.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setEmailNotice(null)}
+            className="text-current opacity-70 hover:opacity-100"
+          >
+            ✕
+          </button>
         </div>
       )}
 

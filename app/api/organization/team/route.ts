@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser, getFreshUser, hashPassword } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { sendUserInviteEmail } from "@/lib/mail/mailer";
 
 export async function GET(req: Request) {
   try {
@@ -176,7 +177,13 @@ export async function POST(req: Request) {
       },
     });
 
-    return NextResponse.json({ success: true, user: newUser }, { status: 201 });
+    const mailResult = await sendUserInviteEmail({
+      to: newUser.email,
+      name: newUser.name,
+      temporaryPassword: password,
+    });
+
+    return NextResponse.json({ success: true, user: newUser, emailStatus: mailResult.status }, { status: 201 });
   } catch (err: any) {
     console.error("[ORGANIZATION_TEAM_POST_ERROR]", err);
     return NextResponse.json({ error: err.message || "Błąd tworzenia pracownika." }, { status: 500 });
