@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser, getFreshUser, hashPassword } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { sendPasswordResetByAdminEmail } from "@/lib/mail/mailer";
 
 export async function PATCH(
   req: Request,
@@ -124,7 +125,20 @@ export async function PATCH(
       },
     });
 
-    return NextResponse.json({ success: true, user: updatedUser });
+    const passwordChanged = typeof password === "string" && password.length >= 8;
+    const mailResult = passwordChanged
+      ? await sendPasswordResetByAdminEmail({
+          to: updatedUser.email,
+          name: updatedUser.name,
+          newPassword: password,
+        })
+      : null;
+
+    return NextResponse.json({
+      success: true,
+      user: updatedUser,
+      ...(mailResult ? { emailStatus: mailResult.status } : {}),
+    });
   } catch (err: any) {
     console.error("[ADMIN_USERS_PATCH_ERROR]", err);
     return NextResponse.json({ error: err.message || "Błąd aktualizacji użytkownika." }, { status: 500 });

@@ -19,6 +19,7 @@ Kod źródłowy **nie zawiera żadnych wbudowanych haseł ani stałych kluczy JW
 - `AUDATEX_MOCK_MODE`: Domyślnie `false` (wymusza żywe wywołania SOAP Audatex). Ustaw `true` wyłącznie dla lokalnego środowiska testowego z fixture'ami XML.
 - `AUDATEX_CHE_USERNAME`, `AUDATEX_CHE_PASSWORD`, `AUDATEX_CERTIFICATE_HASH`, `AUDATEX_LICENCE_NUMBER`: Produkcyjne poświadczenia Audatex.
 - `AUDATEX_MARKET_CODE` (domyślnie `PL`) & `AUDATEX_LANGUAGE` (domyślnie `PL`).
+- `SMTP_HOST`, `SMTP_PORT` (domyślnie `587`), `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE` (`false`/`true`), `EMAIL_FROM`, `APP_URL`: opcjonalna konfiguracja SMTP (analogiczna do `izzy-crm`) do wysyłki zaproszeń dla nowych użytkowników, powiadomień o zmianie hasła oraz linków resetu hasła (`/reset-password`). Brak zmiennych SMTP wyłącza wysyłkę maili bez blokowania tworzenia kont.
 
 ---
 

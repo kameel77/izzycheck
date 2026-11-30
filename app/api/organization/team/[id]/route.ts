@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser, getFreshUser, hashPassword } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { sendPasswordResetByAdminEmail } from "@/lib/mail/mailer";
 
 export async function PATCH(
   req: Request,
@@ -102,6 +103,8 @@ export async function PATCH(
       },
     });
 
+    const { passwordHash: _omittedPasswordHash, ...safeChanges } = dataToUpdate;
+
     // Audit Event
     await prisma.auditEvent.create({
       data: {
@@ -113,12 +116,25 @@ export async function PATCH(
           targetUserId: updatedUser.id,
           targetUserEmail: updatedUser.email,
           updatedFields: Object.keys(dataToUpdate),
-          changes: dataToUpdate,
+          changes: safeChanges,
         }),
       },
     });
 
-    return NextResponse.json({ success: true, user: updatedUser });
+    const passwordChanged = typeof password === "string" && password.length >= 8;
+    const mailResult = passwordChanged
+      ? await sendPasswordResetByAdminEmail({
+          to: updatedUser.email,
+          name: updatedUser.name,
+          newPassword: password,
+        })
+      : null;
+
+    return NextResponse.json({
+      success: true,
+      user: updatedUser,
+      ...(mailResult ? { emailStatus: mailResult.status } : {}),
+    });
   } catch (err: any) {
     console.error("[ORGANIZATION_TEAM_PATCH_ERROR]", err);
     return NextResponse.json({ error: err.message || "Błąd aktualizacji uprawnień pracownika." }, { status: 500 });
