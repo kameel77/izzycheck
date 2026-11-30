@@ -1,7 +1,8 @@
 import assert from "node:assert";
 import { test, describe } from "node:test";
 import { AudatexHistoryAdapter } from "../history.ts";
-import { AudatexValuationAdapter } from "../valuation.ts";
+import { AudatexValuationAdapter, extractSafeSoapFault } from "../valuation.ts";
+import { NonRetryableError } from "../types.ts";
 
 process.env.AUDATEX_MOCK_MODE = "true";
 
@@ -133,7 +134,9 @@ describe("Audatex Integration Adapters", () => {
       technicalSpec: { engineCapacityCm3: 1991, enginePowerKw: 350 },
     });
     (adapter as any).evaluateCarFull = async () => {
-      throw new Error("AUDATEX_VALUATION_ERROR: Cannot evaluate");
+      const err = new NonRetryableError("AUDATEX_VALUATION_ERROR: HTTP 500");
+      err.soapFault = "Pojazd nie może być sklasyfikowany dla [REDACTED_VIN]";
+      throw err;
     };
 
     const res = await adapter.evaluateVehicle({
@@ -152,5 +155,14 @@ describe("Audatex Integration Adapters", () => {
     assert.strictEqual(res.newPriceCv, 0);
     assert.strictEqual(res.technicalValueTh, 0);
     assert.strictEqual(res.valuationUnavailable, true);
+    assert.strictEqual(res.valuationError, "Pojazd nie może być sklasyfikowany dla [REDACTED_VIN]");
+  });
+
+  test("extractSafeSoapFault decodes entities, redacts VIN, and ignores non-SOAP HTML", () => {
+    const soap = `<soap:Envelope><soap:Body><soap:Fault><faultstring>Pojazd W1NKJ8AB8TF449019 nie mo&#380;e by&#263; wyceniony &amp; sklasyfikowany</faultstring></soap:Fault></soap:Body></soap:Envelope>`;
+    const extracted = extractSafeSoapFault(soap);
+    assert.strictEqual(extracted, "Pojazd [REDACTED_VIN] nie może być wyceniony & sklasyfikowany");
+    assert.ok(!extracted?.includes("W1NKJ8AB8TF449019"));
+    assert.strictEqual(extractSafeSoapFault("<html><body>502 Bad Gateway</body></html>"), undefined);
   });
 });

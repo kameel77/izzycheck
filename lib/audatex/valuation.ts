@@ -13,6 +13,44 @@ function cleanEnv(val: string | undefined, defaultVal = ""): string {
   return val.trim().replace(/^["']|["']$/g, "");
 }
 
+const VIN_IN_FAULT_RE = /\b[A-HJ-NPR-Z0-9]{17}\b/gi;
+const XML_NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
+function decodeNumericAndNamedEntities(text: string): string {
+  return text
+    .replace(/&#(\d+);/g, (match, code) => {
+      const cp = Number(code);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (match, hex) => {
+      const cp = parseInt(hex, 16);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+    })
+    .replace(/&(amp|lt|gt|quot|apos);/gi, (match, name) => {
+      return XML_NAMED_ENTITIES[name.toLowerCase()] ?? match;
+    });
+}
+
+function redactVins(text: string): string {
+  return text.replace(VIN_IN_FAULT_RE, "[REDACTED_VIN]");
+}
+
+/** Wyciąga i sanityzuje treść SOAP <faultstring> (dekoduje encje, maskuje VIN, skraca do 200 znaków). */
+export function extractSafeSoapFault(errText: string): string | undefined {
+  const match = errText.match(/<(?:[a-z0-9_-]+:)?faultstring(?:\s[^>]*)?>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?faultstring>/i);
+  if (!match) return undefined;
+
+  const cleaned = redactVins(decodeNumericAndNamedEntities(match[1])).replace(/\s+/g, " ").trim();
+  if (!cleaned) return undefined;
+  return cleaned.length > 200 ? `${cleaned.slice(0, 200)}…` : cleaned;
+}
+
 function normalizeFaultText(text: string): string {
   const decoded = text
     .replace(/&#(\d+);/g, (match, code) => {
@@ -74,6 +112,7 @@ export class AudatexValuationAdapter {
 
     let evaluationResult = { newPriceCv: 0, marketPriceCob: 0, technicalValueTh: 0 };
     let valuationUnavailable = false;
+    let valuationError: string | undefined;
     try {
       evaluationResult = await this.evaluateCarFull(
         input,
@@ -82,9 +121,15 @@ export class AudatexValuationAdapter {
         carVinResult.packets,
         language
       );
-    } catch {
+    } catch (err: unknown) {
+      if (err instanceof NonRetryableError && err.soapFault) {
+        valuationError = err.soapFault;
+      } else if (err instanceof Error && err.message) {
+        const sanitized = redactVins(err.message).replace(/\s+/g, " ").trim();
+        valuationError = sanitized.length > 200 ? `${sanitized.slice(0, 200)}…` : sanitized;
+      }
       console.warn(
-        "[AUDATEX_VALUATION_FALLBACK] EvaluateCarFull failed; returning vehicle classification and equipment without market valuation."
+        `[AUDATEX_VALUATION_FALLBACK] EvaluateCarFull failed; returning vehicle classification and equipment without market valuation.${valuationError ? ` | Reason: ${valuationError}` : ""}`
       );
       valuationUnavailable = true;
     }
@@ -106,6 +151,7 @@ export class AudatexValuationAdapter {
       optionalEquipment: classificationResult.optionalEquipment,
       technicalSpec: classificationResult.technicalSpec,
       valuationUnavailable,
+      ...(valuationError ? { valuationError } : {}),
     };
   }
 
@@ -492,9 +538,12 @@ export class AudatexValuationAdapter {
 
         if (!res.ok) {
           const errText = await res.text();
-          // SECURITY COMPLIANCE: Log ONLY operational metadata + payload hash. NEVER log raw XML/HTML body or VIN!
+          // SECURITY COMPLIANCE: Log ONLY operational metadata + payload hash + sanitized faultstring (no raw XML/VIN).
           const responseHash = createHash("sha256").update(errText).digest("hex").substring(0, 12);
-          console.error(`[AUDATEX_VALUATION_ERROR] Service: AudaValuation | Action: ${soapAction} | HTTP Status: ${res.status} | ResponseHash: ${responseHash} | Attempt: ${attempt}`);
+          const safeFault = extractSafeSoapFault(errText);
+          console.error(
+            `[AUDATEX_VALUATION_ERROR] Service: AudaValuation | Action: ${soapAction} | HTTP Status: ${res.status} | ResponseHash: ${responseHash} | Attempt: ${attempt}${safeFault ? ` | Fault: ${safeFault}` : ""}`
+          );
 
           const isUnclassifiable =
             errText.includes("Pojazd nie może być sklasyfikowany") ||
@@ -505,6 +554,7 @@ export class AudatexValuationAdapter {
             : `AUDATEX_VALUATION_ERROR: Błąd komunikacji z serwisem wycen Audatex (HTTP ${res.status}).`;
           const nonRetryable = new NonRetryableError(sanitizedMessage);
           nonRetryable.isVinNotFoundFault = isVinNotFoundFault(errText);
+          if (safeFault) nonRetryable.soapFault = safeFault;
 
           if (res.status < 502 || res.status > 504) {
             throw nonRetryable;

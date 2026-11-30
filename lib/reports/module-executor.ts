@@ -351,6 +351,7 @@ export async function executeReportModule(
             make: valRes.make,
             model: valRes.model,
             ...(valRes.valuationUnavailable ? { valuationUnavailable: true } : {}),
+            ...(valRes.valuationError ? { valuationError: valRes.valuationError } : {}),
           }),
         },
         true,

@@ -2,6 +2,8 @@ export class NonRetryableError extends Error {
   public isNonRetryable = true;
   /** Ustawiane przez postSoapWithRetry, gdy fault Audatex oznacza brak dopasowania VIN (GetCarByVinWs). */
   public isVinNotFoundFault = false;
+  /** Zsanitowana treść SOAP <faultstring> (bez VIN i bez raw XML) do diagnostyki. */
+  public soapFault?: string;
   constructor(message: string) {
     super(message);
     this.name = "NonRetryableError";
@@ -86,6 +88,7 @@ export interface ValuationResult {
   optionalEquipment: EquipmentItem[];
   technicalSpec?: VehicleTechnicalSpec;
   valuationUnavailable?: boolean;
+  valuationError?: string;
   rawXml?: string;
 }
 
