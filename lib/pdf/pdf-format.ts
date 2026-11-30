@@ -265,12 +265,29 @@ export type ClaimsPresentationKey =
   | "CLAIM_DETAILS_AVAILABLE"
   | "UNAVAILABLE";
 
+export const AON_SUSPECTED_TOTAL_LOSS_TITLE = "Uwaga!";
+export const AON_SUSPECTED_TOTAL_LOSS_BODY =
+  "Podejrzenie kwalifikacji szkody przez ubezpieczyciela jako szkoda całkowita.";
+export const AON_KPI_SUB = "Podejrzenie: szkoda całkowita";
+
+export function isAonClaim(claim: {
+  claimId?: string | null;
+  country?: string | null;
+  mandateCode?: string | null;
+}): boolean {
+  const id = (claim.claimId ?? "").toUpperCase();
+  const country = (claim.country ?? "").trim().toUpperCase();
+  const mandate = (claim.mandateCode ?? "").trim().toUpperCase();
+  return id.includes(".AON.") || country === "AON" || mandate === "RW";
+}
+
 export interface SummaryClaim {
   accidentDate?: string;
   claimDate?: string;
   damageValue?: number;
   currency: string;
   isTotalLoss: boolean;
+  isAon?: boolean;
 }
 
 /** Sum of claim values; undefined when there is nothing to sum or currencies differ. */
@@ -373,21 +390,23 @@ export function buildClaimsKpi(input: {
     case "CLAIM_DETAILS_AVAILABLE": {
       const n = claims.length;
       const totalLosses = claims.filter((c) => c.isTotalLoss).length;
+      const hasAon = claims.some((c) => Boolean(c.isAon));
       if (dedup && dedup.likelyEventsCount < dedup.entriesCount) {
         return {
-          tone: totalLosses > 0 ? "risk" : "caution",
+          tone: totalLosses > 0 || hasAon ? "risk" : "caution",
           value: entryCountLabel(dedup.entriesCount),
-          sub: `prawdopodobnie ${dedup.likelyEventsCount} ${claimNoun(dedup.likelyEventsCount)}`,
+          sub: hasAon ? AON_KPI_SUB : `prawdopodobnie ${dedup.likelyEventsCount} ${claimNoun(dedup.likelyEventsCount)}`,
         };
       }
       let sub: string | undefined;
-      if (totalLosses === 1) sub = "w tym szkoda całkowita";
+      if (hasAon) sub = AON_KPI_SUB;
+      else if (totalLosses === 1) sub = "w tym szkoda całkowita";
       else if (totalLosses > 1) sub = `w tym ${totalLosses} ${claimNoun(totalLosses)} ${claimNoun(totalLosses) === "szkody" ? "całkowite" : "całkowitych"}`;
       else {
         const sum = sumClaimValues(claims);
         if (sum) sub = `łącznie ${formatDamageTotal(sum.total, sum.currency)}`;
       }
-      return { tone: totalLosses > 0 ? "risk" : "caution", value: `${n} ${claimNoun(n)}`, sub };
+      return { tone: totalLosses > 0 || hasAon ? "risk" : "caution", value: `${n} ${claimNoun(n)}`, sub };
     }
     case "HISTORY_DETECTED_DETAILS_NOT_REQUESTED":
       return { tone: "risk", value: "Wykryto wpisy", sub: "szczegóły nie były zamówione" };

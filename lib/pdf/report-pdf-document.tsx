@@ -47,6 +47,8 @@ import {
   buildTimeline,
   itemCountLabel,
   Point,
+  AON_SUSPECTED_TOTAL_LOSS_TITLE,
+  AON_SUSPECTED_TOTAL_LOSS_BODY,
 } from "./pdf-format.ts";
 import pkg from "../../package.json" with { type: "json" };
 
@@ -579,7 +581,7 @@ function renderClaimsTimeline(model: ReportPdfViewModel) {
             width: TL_DOT,
             height: TL_DOT,
             borderRadius: TL_DOT / 2,
-            backgroundColor: pl.claim.isTotalLoss ? COLORS.riskText : COLORS.cautionText,
+            backgroundColor: pl.claim.isTotalLoss || pl.claim.isAon ? COLORS.riskText : COLORS.cautionText,
             borderWidth: 1.5,
             borderColor: COLORS.white,
           }}
@@ -674,12 +676,17 @@ function renderClaimsOverviewTable(claims: ReportPdfClaimItem[]) {
                 <Badge tone="risk">Szkoda całkowita</Badge>
               </View>
             )}
+            {!c.isTotalLoss && c.isAon && (
+              <View style={{ flexDirection: "row" }}>
+                <Badge tone="risk">Podejrzenie: szkoda całkowita</Badge>
+              </View>
+            )}
             {c.probableWith.length > 0 && (
-              <View style={{ flexDirection: "row", marginTop: c.isTotalLoss ? 3 : 0 }}>
+              <View style={{ flexDirection: "row", marginTop: c.isTotalLoss || c.isAon ? 3 : 0 }}>
                 <Badge tone="caution">Prawdopodobnie ta sama szkoda</Badge>
               </View>
             )}
-            {!c.isTotalLoss && c.probableWith.length === 0 && <Text style={{ color: COLORS.muted }}>—</Text>}
+            {!c.isTotalLoss && !c.isAon && c.probableWith.length === 0 && <Text style={{ color: COLORS.muted }}>—</Text>}
           </View>
         </View>
       ))}
@@ -1075,6 +1082,7 @@ function ClaimPage({
         <View style={styles.sectionBar} />
         <Text style={styles.sectionTitleText}>{`Szkoda ${claim.index} z ${total}`}</Text>
         {claim.isTotalLoss && <Badge tone="risk">Szkoda całkowita</Badge>}
+        {!claim.isTotalLoss && claim.isAon && <Badge tone="risk">Podejrzenie: szkoda całkowita</Badge>}
         {claim.probableWith.length > 0 && <Badge tone="caution">Prawdopodobnie ta sama szkoda</Badge>}
       </View>
       {claim.dedupKind === "MERGED" && (
@@ -1128,6 +1136,12 @@ function ClaimPage({
         </View>
         <Text style={[styles.caption, { marginTop: 6 }]}>{`Identyfikator szkody: ${claim.claimId}`}</Text>
       </View>
+
+      {claim.isAon && (
+        <Notice tone="risk" title={AON_SUSPECTED_TOTAL_LOSS_TITLE}>
+          {AON_SUSPECTED_TOTAL_LOSS_BODY}
+        </Notice>
+      )}
 
       {/* Legend: only categories present in this claim */}
       {legendCategories.length > 0 && (
