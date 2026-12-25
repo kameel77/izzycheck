@@ -66,6 +66,93 @@ describe("Production Security & Resilience Tests", () => {
     }
   });
 
+  describe("502-504 stay retryable", () => {
+    const soapFault = (text: string) =>
+      `<soapenv:Envelope><soapenv:Body><soapenv:Fault><faultstring>${text}</faultstring></soapenv:Fault></soapenv:Body></soapenv:Envelope>`;
+
+    /** Stubs fetch with the given responses and records retry backoffs without waiting for them. */
+    async function withFetch(
+      responses: { status: number; body: string }[],
+      fn: (state: { calls: number; backoffs: number[] }) => Promise<void>,
+    ) {
+      const originalFetch = global.fetch;
+      const originalSetTimeout = global.setTimeout;
+      const state = { calls: 0, backoffs: [] as number[] };
+      global.fetch = (async () => {
+        const r = responses[Math.min(state.calls, responses.length - 1)];
+        state.calls++;
+        return { ok: r.status === 200, status: r.status, text: async () => r.body } as Response;
+      }) as typeof fetch;
+      global.setTimeout = ((cb: any, ms?: number, ...args: any[]) => {
+        // Only the backoff (attempt * 1000) is short-circuited; the abort timer keeps the adapter timeout.
+        if (ms === 1000) {
+          state.backoffs.push(ms);
+          return originalSetTimeout(cb, 0, ...args);
+        }
+        return originalSetTimeout(cb, ms, ...args);
+      }) as typeof setTimeout;
+      try {
+        await fn(state);
+      } finally {
+        global.fetch = originalFetch;
+        global.setTimeout = originalSetTimeout;
+      }
+    }
+
+    const adapters = [
+      {
+        name: "history",
+        create: () => {
+          const a = new AudatexHistoryAdapter();
+          (a as any).maxRetries = 2;
+          return () => a.postSoapWithRetry("https://example.com/che", "<xml/>");
+        },
+        message: "AUDATEX_CHE_ERROR: Błąd serwera historii szkód Audatex (HTTP 503).",
+      },
+      {
+        name: "valuation",
+        create: () => {
+          const a = new AudatexValuationAdapter();
+          (a as any).maxRetries = 2;
+          return () => a.postSoapWithRetry("https://example.com/soap", "<xml/>", "SOAPAction");
+        },
+        message: "AUDATEX_VALUATION_ERROR: Serwis wycen Audatex jest chwilowo niedostępny (HTTP 503).",
+      },
+    ];
+
+    for (const { name, create, message } of adapters) {
+      test(`${name}: 503 twice gives a retryable error after one backoff`, async () => {
+        await withFetch([{ status: 503, body: "<html>unavailable</html>" }], async (state) => {
+          await assert.rejects(create(), (err: any) => {
+            assert.ok(!(err instanceof NonRetryableError));
+            assert.ok(!err.isNonRetryable);
+            assert.strictEqual(err.message, message);
+            return true;
+          });
+          assert.strictEqual(state.calls, 2);
+          assert.deepStrictEqual(state.backoffs, [1000]);
+        });
+      });
+
+      test(`${name}: 503 then 200 succeeds`, async () => {
+        await withFetch([{ status: 503, body: "" }, { status: 200, body: "<ok/>" }], async (state) => {
+          assert.strictEqual(await create()(), "<ok/>");
+          assert.strictEqual(state.calls, 2);
+        });
+      });
+    }
+
+    for (const fault of ["Pojazd nie może być sklasyfikowany", "Brak dopasowania"]) {
+      test(`valuation: 503 with permanent fault "${fault}" is not retried`, async () => {
+        const [, valuation] = adapters;
+        await withFetch([{ status: 503, body: soapFault(fault) }], async (state) => {
+          await assert.rejects(valuation.create(), (err: any) => err instanceof NonRetryableError);
+          assert.strictEqual(state.calls, 1);
+        });
+      });
+    }
+  });
+
   test("Computes canonical request hashes correctly regardless of object key order", () => {
     const payload1 = {
       vin: "WBA3N51030KS15173",

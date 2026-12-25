@@ -340,6 +340,8 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
   const detailsModule = report.moduleResults?.find((m: any) => m.moduleId === "CLAIM_DETAILS");
 
   const isValuationFailed = !valModule || valModule.status === "FAILED" || valModule.status === "NOT_REQUESTED" || valModule.status === "NIEWYKONANO";
+  // A valuation without a price still saves the equipment: show it, the error itself is in the banner.
+  const hideEquipment = isValuationFailed && stdEquipment.length === 0 && optEquipment.length === 0;
   const isAdmin = viewerRole === "ADMIN";
 
   const failedModules = [
@@ -466,7 +468,7 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
       )}
 
       {/* User-Friendly Notification Banner when Report is Partially Failed or Failed */}
-      {(report.status === "PARTIALLY_FAILED" || report.status === "FAILED") && (
+      {(report.status === "PARTIALLY_FAILED" || report.status === "FAILED" || failedModules.length > 0) && (
         <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="p-2 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400 shrink-0">
@@ -671,7 +673,7 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
               : "border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
           }`}
         >
-          <AlertTriangle className="h-4 w-4" /> Historia i Szczegóły Szkód ({historyDetectedWithoutDetails || historyDetectedDetailsUnavailable ? "wpisy wykryte" : hasProbableClaims ? `${dedup.entriesCount}, prawdop. ${dedup.likelyEventsCount}` : claims.length})
+          <AlertTriangle className="h-4 w-4" /> Historia i Szczegóły Szkód ({historyDetectedWithoutDetails || historyDetectedDetailsUnavailable ? "wpisy wykryte" : hasProbableClaims ? `${dedup.entriesCount}, prawdop. ${dedup.likelyEventsCount}` : hasClaims || noClaimsFound ? claims.length : "nie sprawdzono"})
         </button>
 
         {isAdmin && (
@@ -848,7 +850,7 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
                 </span>
               </div>
 
-              {isValuationFailed ? (
+              {hideEquipment ? (
                 <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/40 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
                   <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
                   <span>
@@ -891,7 +893,7 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
                 </span>
               </div>
 
-              {isValuationFailed ? (
+              {hideEquipment ? (
                 <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/40 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
                   <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
                   <span>

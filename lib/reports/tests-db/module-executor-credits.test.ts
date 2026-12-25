@@ -548,3 +548,83 @@ test("late claim details after skip leaves no claims", async () => {
   assert.equal(await readBalance(org.id, "CLAIM_DETAILS"), 1);
   assert.deepEqual(await ledgerAmounts(org.id), []);
 });
+
+function unpricedResult(extra: Record<string, unknown> = {}) {
+  return {
+    ...valuationResult(),
+    newPriceCv: 0,
+    marketPriceCob: 0,
+    technicalValueTh: 0,
+    standardEquipment: [{ code: "S1", name: "ABS", type: "Standard" }],
+    optionalEquipment: [{ code: "O1", name: "Pakiet", type: "Optional" }],
+    ...extra,
+  };
+}
+
+const unpricedAdapter = (extra: Record<string, unknown> = {}) => ({
+  evaluateVehicle: async () => unpricedResult(extra),
+});
+
+test("VALUATION without a price keeps the credit, stores equipment, and a successful retry captures exactly one", async () => {
+  const { org, user, report } = await setupValuation({ balance: 1 });
+
+  // No valuationUnavailable flag on purpose: the price alone decides whether the result was delivered.
+  await assert.rejects(
+    executeReportModule(report.id, "VALUATION", runOptions(user.id, { customValuationAdapter: unpricedAdapter() })),
+    (err: any) => {
+      assert.equal(err.statusCode, 500);
+      assert.equal(err.isNonRetryable, false);
+      return true;
+    },
+  );
+
+  assert.equal(await readBalance(org.id, "VALUATION"), 1);
+  assert.deepEqual(await ledgerAmounts(org.id), []);
+  const hold = await testPrisma.creditHold.findFirstOrThrow({ where: { reportId: report.id } });
+  assert.equal(hold.status, "RELEASED");
+  const state = await moduleState(report.id, "VALUATION");
+  assert.equal(state.status, "FAILED");
+  assert.equal(state.isNonRetryable, false);
+  assert.equal(JSON.parse(state.responseMetadata!).valuationUnavailable, true);
+  const snapshot = await testPrisma.vehicleSnapshot.findUniqueOrThrow({ where: { reportId: report.id } });
+  assert.ok(snapshot.standardEquipment!.includes("ABS"));
+  assert.ok(snapshot.optionalEquipment!.includes("Pakiet"));
+  const failed = await testPrisma.report.findUniqueOrThrow({ where: { id: report.id } });
+  assert.equal(failed.status, "FAILED");
+
+  const { adapter } = makeValuationAdapter();
+  const res = await executeReportModule(report.id, "VALUATION", runOptions(user.id, { customValuationAdapter: adapter }));
+  assert.equal(res.success, true);
+  assert.equal(await readBalance(org.id, "VALUATION"), 0);
+  assert.deepEqual(await ledgerAmounts(org.id), [-1]);
+});
+
+test("VALUATION without a price records no usage for an UNLIMITED organization", async () => {
+  const { org, user, report } = await setupValuation({ balance: 0, billingMode: "UNLIMITED" });
+
+  await assert.rejects(
+    executeReportModule(report.id, "VALUATION", runOptions(user.id, { customValuationAdapter: unpricedAdapter() })),
+  );
+
+  assert.deepEqual(await ledgerAmounts(org.id), []);
+});
+
+test("VALUATION with a permanent price failure blocks retry with 422", async () => {
+  const { org, user, report } = await setupValuation({ balance: 1 });
+  const options = runOptions(user.id, {
+    customValuationAdapter: unpricedAdapter({ valuationUnavailable: true, valuationNonRetryable: true }),
+  });
+
+  await assert.rejects(executeReportModule(report.id, "VALUATION", options), (err: any) => {
+    assert.equal(err.statusCode, 500);
+    assert.equal(err.isNonRetryable, true);
+    return true;
+  });
+  await assert.rejects(executeReportModule(report.id, "VALUATION", options), (err: any) => {
+    assert.equal(err.statusCode, 422);
+    return true;
+  });
+
+  assert.equal(await readBalance(org.id, "VALUATION"), 1);
+  assert.deepEqual(await ledgerAmounts(org.id), []);
+});

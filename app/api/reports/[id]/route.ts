@@ -36,7 +36,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
         createdById: true,
         organizationId: true,
         createdBy: { select: { id: true, name: true, email: true } },
-        moduleResults: { select: { moduleId: true, status: true, responseMetadata: true, errorMessage: true, updatedAt: true } },
+        moduleResults: { select: { moduleId: true, status: true, responseMetadata: true, errorMessage: true, updatedAt: true, retryCount: true, isNonRetryable: true } },
         vehicleSnapshot: true,
         damageClaims: true,
       },

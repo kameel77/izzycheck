@@ -89,6 +89,7 @@ export interface ValuationResult {
   technicalSpec?: VehicleTechnicalSpec;
   valuationUnavailable?: boolean;
   valuationError?: string;
+  valuationNonRetryable?: boolean;
   rawXml?: string;
 }
 

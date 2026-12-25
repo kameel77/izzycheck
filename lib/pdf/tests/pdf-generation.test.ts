@@ -999,6 +999,30 @@ describe("PDF Generation & View Model Module", () => {
       assert.ok(texts.some((t) => t.includes("Pakiet M Sport")));
     });
 
+    test("FAILED valuation with saved equipment still renders the equipment", async () => {
+      const report = {
+        ...mockReport,
+        status: "PARTIALLY_FAILED",
+        moduleResults: [{ moduleId: "VALUATION", status: "FAILED" }, { moduleId: "CLAIM_CHECK", status: "NO_DATA" }],
+        vehicleSnapshot: { ...mockReport.vehicleSnapshot, newPriceCv: 0, marketPriceCob: 0, technicalValueTh: 0 },
+        damageClaims: [],
+      };
+      const { viewModel, tree } = await render(report);
+      const texts = textsOf(tree);
+      assert.ok(texts.includes("Brak wyceny"));
+      assert.ok(!texts.includes("Moduł wyceny nie został wykonany"));
+      assert.ok(texts.some((t) => t.includes("Klimatyzacja automatyczna")));
+      assert.ok(texts.some((t) => t.includes("Pakiet M Sport")));
+      assert.ok(texts.some((t) => t.includes("• Brak wyceny")));
+      assert.ok(!texts.some((t) => t.includes("Brak wyceny i specyfikacji technicznej")));
+      assert.deepStrictEqual(sectionNumbers(tree), [1, 2, 3, 4]);
+
+      const { renderToBuffer } = await import("@react-pdf/renderer");
+      const { ReportPdfDocument } = await import("../report-pdf-document.tsx");
+      const buffer = await renderToBuffer(React.createElement(ReportPdfDocument, { model: viewModel }) as any);
+      assert.strictEqual(buffer.toString("latin1", 0, 5), "%PDF-");
+    });
+
     test("Renders AON suspected total loss notice in KPI box and claim details, and omits it for non-AON claims", async () => {
       const { viewModel: nonAonVm, tree: nonAonTree } = await render(mockReport);
       assert.strictEqual(nonAonVm.claims[0].isAon, false);

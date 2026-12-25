@@ -3,7 +3,8 @@
 import { useEffect, useState, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { History, Search, ArrowUpRight, AlertTriangle, CheckCircle2, Building2, User } from "lucide-react";
+import { History, Search, ArrowUpRight, Building2, User } from "lucide-react";
+import { ClaimsStatusBadge } from "@/components/report/ClaimsStatusBadge";
 
 interface CurrentUser {
   id: string;
@@ -164,7 +165,6 @@ function HistoryContent() {
                   </tr>
                 ) : (
                   reports.map((r) => {
-                    const hasClaims = r.damageClaims && r.damageClaims.length > 0;
                     return (
                       <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                         <td className="px-5 py-4 font-medium text-slate-900 dark:text-white">
@@ -180,15 +180,7 @@ function HistoryContent() {
                           {r.vehicleSnapshot?.marketPriceCob ? `${r.vehicleSnapshot.marketPriceCob.toLocaleString("pl-PL")} PLN` : "—"}
                         </td>
                         <td className="px-5 py-4">
-                          {hasClaims ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-red-600 dark:text-red-400 border border-red-500/20">
-                              <AlertTriangle className="h-3 w-3" /> Wpisy ({r.damageClaims.length})
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                              <CheckCircle2 className="h-3 w-3" /> Brak wpisów
-                            </span>
-                          )}
+                          <ClaimsStatusBadge report={r} />
                         </td>
                         {currentUser?.role === "ADMIN" && activeScope === "organization" && (
                           <td className="px-5 py-4">
