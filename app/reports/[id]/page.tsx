@@ -42,36 +42,9 @@ import {
   AON_SUSPECTED_TOTAL_LOSS_BODY,
 } from "@/lib/pdf/pdf-format";
 import { dedupeRawClaims } from "@/lib/reports/claim-dedup";
+import { formatUserFriendlyError } from "@/lib/reports/user-friendly-error";
 
 const VAT_RATE = 0.23;
-
-function formatUserFriendlyError(rawMessage?: string | null): string {
-  if (!rawMessage) {
-    return "Nie udało się pobrać danych dla tej sekcji raportu.";
-  }
-  const cleaned = rawMessage
-    .replace(/^AUDATEX_[A-Z_]+:\s*/i, "")
-    .trim();
-
-  if (
-    cleaned.includes("sklasyfikowany") ||
-    cleaned.includes("IBSCode") ||
-    cleaned.includes("HTTP 500") ||
-    cleaned.includes("Błąd komunikacji z serwisem wycen")
-  ) {
-    return "Pojazd nie mógł zostać sklasyfikowany w katalogu wycen dla podanego numeru VIN i daty pierwszej rejestracji (np. wersja z importu spoza UE lub nietypowa konfiguracja).";
-  }
-
-  if (cleaned.includes("Błąd serwera historii szkód") || cleaned.includes("SOAP CHE")) {
-    return "System historii szkód jest chwilowo niedostępny. Spróbuj ponowić pobranie danych za chwilę.";
-  }
-
-  if (cleaned.includes("limit czasu oczekiwania") || cleaned.includes("TIMEOUT")) {
-    return "Przekroczono czas oczekiwania na odpowiedź systemu zewnętrznego. Spróbuj ponowić pobranie danych.";
-  }
-
-  return cleaned.replace(/\s*\(HTTP \d+\)\.?$/i, ".");
-}
 
 function formatReportStatusLabel(status?: string): string {
   switch (status) {
