@@ -156,6 +156,7 @@ describe("Audatex Integration Adapters", () => {
     assert.strictEqual(res.technicalValueTh, 0);
     assert.strictEqual(res.valuationUnavailable, true);
     assert.strictEqual(res.valuationError, "Pojazd nie może być sklasyfikowany dla [REDACTED_VIN]");
+    assert.strictEqual(res.valuationNonRetryable, true);
   });
 
   test("extractSafeSoapFault decodes entities, redacts VIN, and ignores non-SOAP HTML", () => {
@@ -164,5 +165,82 @@ describe("Audatex Integration Adapters", () => {
     assert.strictEqual(extracted, "Pojazd [REDACTED_VIN] nie może być wyceniony & sklasyfikowany");
     assert.ok(!extracted?.includes("W1NKJ8AB8TF449019"));
     assert.strictEqual(extractSafeSoapFault("<html><body>502 Bad Gateway</body></html>"), undefined);
+  });
+
+  const cheEnvelope = (method: "hasHistory" | "getDetails", inner: string) =>
+    `<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/"><SOAP-ENV:Body><ns2:${method}Response xmlns:ns2="urn:HistoryWSDL"><ns2:${method}Return><![CDATA[${inner}]]></ns2:${method}Return></ns2:${method}Response></SOAP-ENV:Body></SOAP-ENV:Envelope>`;
+
+  const assertRetryableIncomplete = (fn: () => unknown, label: string) => {
+    assert.throws(fn, (err: any) => {
+      assert.ok(!(err instanceof NonRetryableError), `${label}: must stay retryable`);
+      assert.ok(err.message.startsWith("AUDATEX_CHE_ERROR: Audatex zwrócił niepełną odpowiedź"), err.message);
+      return true;
+    }, label);
+  };
+
+  test("hasHistory without an explicit true/false result is a retryable error, not 'no damage'", () => {
+    const bodies = [
+      "<claim-history><photosStatus>NO_PHOTOS</photosStatus></claim-history>",
+      "<claim-history><error>Internal error</error></claim-history>",
+      "<claim-history><result/></claim-history>",
+      "<claim-history><result>unknown</result></claim-history>",
+      "<claim-history/>",
+      "<other/>",
+      "",
+    ];
+    for (const body of bodies) {
+      assertRetryableIncomplete(() => (historyAdapter as any).parseHasHistoryXml(cheEnvelope("hasHistory", body)), body);
+    }
+  });
+
+  test("hasHistory accepts true/false regardless of case and whitespace", () => {
+    for (const [raw, expected] of [["true", true], ["false", false], [" TRUE ", true], ["False", false]] as const) {
+      const res = (historyAdapter as any).parseHasHistoryXml(
+        cheEnvelope("hasHistory", `<claim-history><result>${raw}</result></claim-history>`),
+      );
+      assert.strictEqual(res.hasHistory, expected, raw);
+    }
+  });
+
+  test("getDetails without claim-history or result is a retryable error; empty result means no claims", () => {
+    const bodies = [
+      "<claim-history><error>Internal error</error></claim-history>",
+      "<claim-history/>",
+      "<other/>",
+      "",
+    ];
+    for (const body of bodies) {
+      assertRetryableIncomplete(() => (historyAdapter as any).parseGetDetailsXml(cheEnvelope("getDetails", body)), body);
+    }
+    const res = (historyAdapter as any).parseGetDetailsXml(cheEnvelope("getDetails", "<claim-history><result/></claim-history>"));
+    assert.deepStrictEqual(res, { claims: [] });
+  });
+
+  test("EvaluateCarFull 200 without a positive price marks the valuation unavailable (retryable)", async () => {
+    const responses = [
+      "",
+      "<EvaluateCarFullResult><COBv>0</COBv></EvaluateCarFullResult>",
+      "<EvaluateCarFullResult><CVv>abc</CVv><COBv>abc</COBv><THv>abc</THv></EvaluateCarFullResult>",
+    ];
+    for (const inner of responses) {
+      const adapter = new AudatexValuationAdapter();
+      (adapter as any).isMockMode = false;
+      (adapter as any).getCarByVinWs = async () => ({ ibsCode: "IBS1", equipments: [], packets: [] });
+      (adapter as any).getClassificationByIBSCode = async () => ({
+        make: "BMW",
+        model: "3",
+        variant: "320d",
+        standardEquipment: [],
+        optionalEquipment: [],
+      });
+      (adapter as any).postSoapWithRetry = async () =>
+        `<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><EvaluateCarFullResponse>${inner}</EvaluateCarFullResponse></soap:Body></soap:Envelope>`;
+
+      const res = await adapter.evaluateVehicle({ vin: "TESTVIN0000000000", dateOfFirstReg: "2020-01-01" });
+      assert.strictEqual(res.valuationUnavailable, true, inner);
+      assert.strictEqual(res.valuationError, "Brak ceny w odpowiedzi EvaluateCarFull", inner);
+      assert.ok(!res.valuationNonRetryable, inner);
+      assert.deepStrictEqual([res.newPriceCv, res.marketPriceCob, res.technicalValueTh], [0, 0, 0], inner);
+    }
   });
 });

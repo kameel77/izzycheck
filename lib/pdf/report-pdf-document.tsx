@@ -699,11 +699,14 @@ function renderClaimsOverviewTable(claims: ReportPdfClaimItem[]) {
 // ---------------------------------------------------------------------------
 
 export function ReportPdfDocument({ model }: { model: ReportPdfViewModel }): React.ReactElement<any> {
-  const isValuationFailed = model.valuationStatus === "FAILED" || model.valuationStatus === "NIEWYKONANO";
   const sortedStd = sortEquipmentAlphabetically(model.standardEquipment || []);
   const sortedOpt = sortEquipmentAlphabetically(model.optionalEquipment || []);
   const stdRows = chunkEquipmentForRows(sortedStd, 3);
   const optRows = chunkEquipmentForRows(sortedOpt, 3);
+  // A valuation without a price still saves the equipment, so FAILED hides the sections only when there is none.
+  const hideEquipment =
+    model.valuationStatus === "NIEWYKONANO" ||
+    (model.valuationStatus === "FAILED" && sortedStd.length === 0 && sortedOpt.length === 0);
 
   const showClaimsHistorySection =
     model.claimCheckStatus !== "NOT_REQUESTED" && model.claimCheckStatus !== "NIEWYKONANO";
@@ -713,9 +716,9 @@ export function ReportPdfDocument({ model }: { model: ReportPdfViewModel }): Rea
     valuation: hasValuation,
     claims: showClaimsHistorySection,
     spec: !!model.technicalSpec,
-    optional: !isValuationFailed,
-    standard: !isValuationFailed,
-    equipmentFailed: isValuationFailed,
+    optional: !hideEquipment,
+    standard: !hideEquipment,
+    equipmentFailed: hideEquipment,
   });
 
   // Without a make the title is generic; the VIN line below the title is then the only VIN occurrence.
@@ -859,7 +862,8 @@ export function ReportPdfDocument({ model }: { model: ReportPdfViewModel }): Rea
         {model.status === "PARTIALLY_FAILED" && (
           <Notice tone="risk" title="UWAGA: DOKUMENT ZATWIERDZONY JAKO NIEPEŁNY (STAN AS-IS)">
             Raport zawiera niekompletne dane z powodu błędów w modułach źródłowych Audatex:
-            {model.valuationStatus === "FAILED" && " • Brak wyceny i specyfikacji technicznej"}
+            {model.valuationStatus === "FAILED" &&
+              (model.technicalSpec ? " • Brak wyceny" : " • Brak wyceny i specyfikacji technicznej")}
             {model.claimCheckStatus === "FAILED" && " • Brak kontroli historii szkód"}
             {model.claimDetailsStatus === "FAILED" && " • Brak szczegółów historii szkód"}
           </Notice>
@@ -948,7 +952,7 @@ export function ReportPdfDocument({ model }: { model: ReportPdfViewModel }): Rea
         )}
 
         {/* Equipment: one failed notice when valuation did not run, otherwise optional first, then standard */}
-        {isValuationFailed ? (
+        {hideEquipment ? (
           <>
             <SectionTitle number={nums.equipmentFailed}>Wyposażenie</SectionTitle>
             <Notice tone="risk">Moduł wyceny nie został wykonany</Notice>

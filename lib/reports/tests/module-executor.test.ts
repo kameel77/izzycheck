@@ -1,6 +1,12 @@
 import assert from "node:assert";
 import { test, describe, beforeEach, afterEach } from "node:test";
-import { executeReportModule, ModuleExecutionError, isModuleLockStale, STALE_LOCK_MS } from "../module-executor.ts";
+import {
+  executeReportModule,
+  checkAndFinalizeReportIfDone,
+  ModuleExecutionError,
+  isModuleLockStale,
+  STALE_LOCK_MS,
+} from "../module-executor.ts";
 
 describe("Module Executor, Concurrency Lock & Server-Side Dependencies", () => {
   beforeEach(() => {
@@ -336,6 +342,163 @@ describe("Module Executor, Concurrency Lock & Server-Side Dependencies", () => {
       assert.strictEqual(res.success, true);
       assert.strictEqual(calls.updateMany, 2, "lock + guarded final write");
     });
+  });
+
+  describe("Finalization when CLAIM_CHECK failed", () => {
+    async function finalStatusFor(modules: Record<string, string | undefined>, currentStatus = "PROCESSING") {
+      let status = currentStatus;
+      const db = {
+        report: {
+          findUnique: async () => ({
+            id: "rep-fin-1",
+            status,
+            moduleResults: Object.entries(modules).map(([moduleId, s]) => ({ moduleId, status: s })),
+          }),
+          update: async ({ data }: any) => {
+            if (data.status) status = data.status;
+            return { id: "rep-fin-1", status };
+          },
+        },
+      };
+      await checkAndFinalizeReportIfDone("rep-fin-1", db);
+      return status;
+    }
+
+    test("VALUATION ok + CLAIM_CHECK FAILED + CLAIM_DETAILS PENDING -> PARTIALLY_FAILED", async () => {
+      assert.strictEqual(
+        await finalStatusFor({ VALUATION: "SUCCEEDED", CLAIM_CHECK: "FAILED", CLAIM_DETAILS: "PENDING" }),
+        "PARTIALLY_FAILED",
+      );
+    });
+
+    test("CLAIM_CHECK FAILED + CLAIM_DETAILS PENDING -> FAILED", async () => {
+      assert.strictEqual(await finalStatusFor({ CLAIM_CHECK: "FAILED", CLAIM_DETAILS: "PENDING" }), "FAILED");
+    });
+
+    test("RUNNING modules and other PENDING modules keep the report PROCESSING", async () => {
+      for (const modules of [
+        { CLAIM_CHECK: "FAILED", CLAIM_DETAILS: "RUNNING" },
+        { VALUATION: "RUNNING", CLAIM_CHECK: "FAILED", CLAIM_DETAILS: "PENDING" },
+        { VALUATION: "PENDING", CLAIM_CHECK: "FAILED", CLAIM_DETAILS: "PENDING" },
+        { CLAIM_CHECK: "SUCCEEDED", CLAIM_DETAILS: "PENDING" },
+      ]) {
+        assert.strictEqual(await finalStatusFor(modules, "FAILED"), "PROCESSING", JSON.stringify(modules));
+      }
+    });
+  });
+
+  test("VALUATION without a price settles once as FAILED, saves the snapshot and throws 500", async () => {
+    const writes: any[] = [];
+    let upserts = 0;
+    const mockPrisma: any = {
+      report: {
+        findUnique: async () => ({
+          id: "rep-noprice-1",
+          vin: "TESTVIN0000000000",
+          firstRegistrationDate: "2020-01-01",
+          valuationDate: "2026-10-28",
+          status: "PROCESSING",
+          moduleResults: [{ id: "m-val", moduleId: "VALUATION", status: "PENDING", retryCount: 0 }],
+          vehicleSnapshot: null,
+          damageClaims: [],
+        }),
+        update: async () => ({ id: "rep-noprice-1" }),
+      },
+      reportModuleResult: {
+        updateMany: async ({ data }: any) => {
+          writes.push(data);
+          return { count: 1 };
+        },
+      },
+      vehicleSnapshot: {
+        upsert: async () => {
+          upserts++;
+          return {};
+        },
+      },
+      $transaction: async (fn: any) => fn(mockPrisma),
+    };
+    const adapter = {
+      evaluateVehicle: async () => ({
+        ibsCode: "IBS1",
+        make: "BMW",
+        model: "3",
+        variant: "320d",
+        newPriceCv: 0,
+        marketPriceCob: 0,
+        technicalValueTh: 0,
+        mileageUsed: 0,
+        isAverageMileageUsed: true,
+        standardEquipment: [{ code: "S1", name: "ABS", type: "Standard" }],
+        optionalEquipment: [],
+      }),
+    };
+
+    await assert.rejects(
+      executeReportModule("rep-noprice-1", "VALUATION", {
+        customPrisma: mockPrisma,
+        customValuationAdapter: adapter,
+        internal: true,
+      }),
+      (err: any) => {
+        assert.ok(err instanceof ModuleExecutionError);
+        assert.strictEqual(err.statusCode, 500);
+        assert.strictEqual(err.isNonRetryable, false);
+        assert.ok(err.message.startsWith("AUDATEX_VALUATION_UNAVAILABLE:"));
+        return true;
+      },
+    );
+
+    assert.strictEqual(writes.length, 2, "lock + exactly one final write");
+    assert.strictEqual(writes[1].status, "FAILED");
+    assert.strictEqual(writes[1].isNonRetryable, false);
+    assert.strictEqual(JSON.parse(writes[1].responseMetadata).valuationUnavailable, true);
+    assert.strictEqual(upserts, 1);
+  });
+
+  test("VALUATION without a price after a takeover gets 409 and writes no snapshot", async () => {
+    let writes = 0;
+    let upserts = 0;
+    const mockPrisma: any = {
+      report: {
+        findUnique: async () => ({
+          id: "rep-noprice-2",
+          vin: "TESTVIN0000000000",
+          firstRegistrationDate: "2020-01-01",
+          valuationDate: "2026-10-28",
+          status: "PROCESSING",
+          moduleResults: [{ id: "m-val", moduleId: "VALUATION", status: "PENDING", retryCount: 0 }],
+          vehicleSnapshot: null,
+          damageClaims: [],
+        }),
+      },
+      reportModuleResult: {
+        // The lock succeeds, the final write finds no RUNNING row.
+        updateMany: async () => ({ count: ++writes === 1 ? 1 : 0 }),
+      },
+      vehicleSnapshot: {
+        upsert: async () => {
+          upserts++;
+          return {};
+        },
+      },
+      $transaction: async (fn: any) => fn(mockPrisma),
+    };
+
+    await assert.rejects(
+      executeReportModule("rep-noprice-2", "VALUATION", {
+        customPrisma: mockPrisma,
+        customValuationAdapter: { evaluateVehicle: async () => ({ marketPriceCob: 0 }) },
+        internal: true,
+      }),
+      (err: any) => {
+        assert.ok(err instanceof ModuleExecutionError);
+        assert.strictEqual(err.statusCode, 409);
+        return true;
+      },
+    );
+    assert.strictEqual(writes, 2);
+    assert.strictEqual(upserts, 0);
   });
 
   describe("isModuleLockStale", () => {

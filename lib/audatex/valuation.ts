@@ -113,6 +113,7 @@ export class AudatexValuationAdapter {
     let evaluationResult = { newPriceCv: 0, marketPriceCob: 0, technicalValueTh: 0 };
     let valuationUnavailable = false;
     let valuationError: string | undefined;
+    let valuationNonRetryable = false;
     try {
       evaluationResult = await this.evaluateCarFull(
         input,
@@ -132,6 +133,12 @@ export class AudatexValuationAdapter {
         `[AUDATEX_VALUATION_FALLBACK] EvaluateCarFull failed; returning vehicle classification and equipment without market valuation.${valuationError ? ` | Reason: ${valuationError}` : ""}`
       );
       valuationUnavailable = true;
+      valuationNonRetryable = err instanceof NonRetryableError;
+    }
+
+    if (!valuationUnavailable && !(Number.isFinite(evaluationResult.marketPriceCob) && evaluationResult.marketPriceCob > 0)) {
+      valuationUnavailable = true;
+      valuationError = "Brak ceny w odpowiedzi EvaluateCarFull";
     }
 
     const classificationResult = await this.getClassificationByIBSCode(input, carVinResult.ibsCode, marketCode, language);
@@ -141,9 +148,9 @@ export class AudatexValuationAdapter {
       make: classificationResult.make || "Nieznana",
       model: classificationResult.model || "Nieznany",
       variant: classificationResult.variant || "",
-      newPriceCv: evaluationResult.newPriceCv,
-      marketPriceCob: evaluationResult.marketPriceCob,
-      technicalValueTh: evaluationResult.technicalValueTh,
+      newPriceCv: evaluationResult.newPriceCv || 0,
+      marketPriceCob: evaluationResult.marketPriceCob || 0,
+      technicalValueTh: evaluationResult.technicalValueTh || 0,
       mileageUsed: input.mileage && input.mileage > 0 ? input.mileage : 0,
       isAverageMileageUsed: !input.mileage || input.mileage === 0,
       manufactureDate: input.manufactureDate || undefined,
@@ -152,6 +159,7 @@ export class AudatexValuationAdapter {
       technicalSpec: classificationResult.technicalSpec,
       valuationUnavailable,
       ...(valuationError ? { valuationError } : {}),
+      ...(valuationNonRetryable ? { valuationNonRetryable } : {}),
     };
   }
 
@@ -549,17 +557,19 @@ export class AudatexValuationAdapter {
             errText.includes("Pojazd nie może być sklasyfikowany") ||
             errText.toLowerCase().includes("cannot be classified");
 
+          const vinNotFound = isVinNotFoundFault(errText);
+          // Transient gateway error without a permanent fault: retryable, handled by the backoff in catch.
+          if (res.status >= 502 && res.status <= 504 && !isUnclassifiable && !vinNotFound) {
+            throw new Error(`AUDATEX_VALUATION_ERROR: Serwis wycen Audatex jest chwilowo niedostępny (HTTP ${res.status}).`);
+          }
+
           const sanitizedMessage = isUnclassifiable
             ? "AUDATEX_VALUATION_ERROR: Pojazd nie może zostać sklasyfikowany w katalogu wycen dla podanego numeru VIN i daty pierwszej rejestracji."
             : `AUDATEX_VALUATION_ERROR: Błąd komunikacji z serwisem wycen Audatex (HTTP ${res.status}).`;
           const nonRetryable = new NonRetryableError(sanitizedMessage);
-          nonRetryable.isVinNotFoundFault = isVinNotFoundFault(errText);
+          nonRetryable.isVinNotFoundFault = vinNotFound;
           if (safeFault) nonRetryable.soapFault = safeFault;
-
-          if (res.status < 502 || res.status > 504) {
-            throw nonRetryable;
-          }
-          lastError = nonRetryable;
+          throw nonRetryable;
         } else {
           return await res.text();
         }

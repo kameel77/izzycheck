@@ -341,58 +341,79 @@ export async function executeReportModule(
         valuationDate: report.valuationDate,
       });
 
-      await settleModule(
-        {
-          status: "SUCCEEDED",
-          isNonRetryable: false,
-          errorMessage: null,
-          responseMetadata: JSON.stringify({
+      const saveSnapshot = async (tx: any) => {
+        // Upsert VehicleSnapshot (only if this execution still owns the module)
+        await tx.vehicleSnapshot.upsert({
+          where: { reportId: report.id },
+          create: {
+            reportId: report.id,
             ibsCode: valRes.ibsCode,
             make: valRes.make,
             model: valRes.model,
-            ...(valRes.valuationUnavailable ? { valuationUnavailable: true } : {}),
-            ...(valRes.valuationError ? { valuationError: valRes.valuationError } : {}),
-          }),
-        },
-        true,
-        async (tx: any) => {
-          // Upsert VehicleSnapshot (only if this execution still owns the module)
-          await tx.vehicleSnapshot.upsert({
-            where: { reportId: report.id },
-            create: {
-              reportId: report.id,
-              ibsCode: valRes.ibsCode,
-              make: valRes.make,
-              model: valRes.model,
-              variant: valRes.variant,
-              newPriceCv: valRes.newPriceCv,
-              marketPriceCob: valRes.marketPriceCob,
-              technicalValueTh: valRes.technicalValueTh,
-              mileageUsed: valRes.mileageUsed,
-              isAverageMileageUsed: valRes.isAverageMileageUsed,
-              standardEquipment: JSON.stringify(valRes.standardEquipment),
-              optionalEquipment: JSON.stringify(valRes.optionalEquipment),
-              technicalSpecJson: valRes.technicalSpec ? JSON.stringify(valRes.technicalSpec) : null,
-            },
-            update: {
-              ibsCode: valRes.ibsCode,
-              make: valRes.make,
-              model: valRes.model,
-              variant: valRes.variant,
-              newPriceCv: valRes.newPriceCv,
-              marketPriceCob: valRes.marketPriceCob,
-              technicalValueTh: valRes.technicalValueTh,
-              mileageUsed: valRes.mileageUsed,
-              isAverageMileageUsed: valRes.isAverageMileageUsed,
-              standardEquipment: JSON.stringify(valRes.standardEquipment),
-              optionalEquipment: JSON.stringify(valRes.optionalEquipment),
-              technicalSpecJson: valRes.technicalSpec ? JSON.stringify(valRes.technicalSpec) : null,
-            },
-          });
-        }
-      );
-      executedStatus = "SUCCEEDED";
-      executionSuccess = true;
+            variant: valRes.variant,
+            newPriceCv: valRes.newPriceCv,
+            marketPriceCob: valRes.marketPriceCob,
+            technicalValueTh: valRes.technicalValueTh,
+            mileageUsed: valRes.mileageUsed,
+            isAverageMileageUsed: valRes.isAverageMileageUsed,
+            standardEquipment: JSON.stringify(valRes.standardEquipment),
+            optionalEquipment: JSON.stringify(valRes.optionalEquipment),
+            technicalSpecJson: valRes.technicalSpec ? JSON.stringify(valRes.technicalSpec) : null,
+          },
+          update: {
+            ibsCode: valRes.ibsCode,
+            make: valRes.make,
+            model: valRes.model,
+            variant: valRes.variant,
+            newPriceCv: valRes.newPriceCv,
+            marketPriceCob: valRes.marketPriceCob,
+            technicalValueTh: valRes.technicalValueTh,
+            mileageUsed: valRes.mileageUsed,
+            isAverageMileageUsed: valRes.isAverageMileageUsed,
+            standardEquipment: JSON.stringify(valRes.standardEquipment),
+            optionalEquipment: JSON.stringify(valRes.optionalEquipment),
+            technicalSpecJson: valRes.technicalSpec ? JSON.stringify(valRes.technicalSpec) : null,
+          },
+        });
+      };
+      const responseMetadata = {
+        ibsCode: valRes.ibsCode,
+        make: valRes.make,
+        model: valRes.model,
+        ...(valRes.valuationUnavailable ? { valuationUnavailable: true } : {}),
+        ...(valRes.valuationError ? { valuationError: valRes.valuationError } : {}),
+      };
+
+      // The price alone decides whether the result was delivered. Without it no credit is charged,
+      // but the vehicle data and equipment stay in the report.
+      if (Number.isFinite(valRes.marketPriceCob) && valRes.marketPriceCob > 0) {
+        await settleModule(
+          {
+            status: "SUCCEEDED",
+            isNonRetryable: false,
+            errorMessage: null,
+            responseMetadata: JSON.stringify(responseMetadata),
+          },
+          true,
+          saveSnapshot
+        );
+        executedStatus = "SUCCEEDED";
+        executionSuccess = true;
+      } else {
+        const message = "AUDATEX_VALUATION_UNAVAILABLE: Pojazd rozpoznano, ale Audatex nie zwrócił jego ceny.";
+        await settleModule(
+          {
+            status: "FAILED",
+            isNonRetryable: Boolean(valRes.valuationNonRetryable),
+            errorMessage: message,
+            responseMetadata: JSON.stringify({ ...responseMetadata, valuationUnavailable: true }),
+          },
+          false,
+          saveSnapshot
+        );
+        // Not thrown here: the catch below would settle the module a second time.
+        executionError = valRes.valuationNonRetryable ? new NonRetryableError(message) : new Error(message);
+      }
     } else if (moduleId === "CLAIM_CHECK") {
       const checkRes = await histAdapter.checkClaimHistory({
         vin: report.vin,
@@ -550,8 +571,14 @@ export async function checkAndFinalizeReportIfDone(reportId: string, db: any) {
     (m: any) => m.status !== "NOT_REQUESTED"
   );
 
+  // CLAIM_DETAILS cannot run until CLAIM_CHECK succeeds: after a failed check its PENDING state must not
+  // keep the report in PROCESSING (a successful CLAIM_CHECK retry picks it up again).
+  const claimCheckFailed = requestedModules.some((m: any) => m.moduleId === "CLAIM_CHECK" && m.status === "FAILED");
+
   const hasIncomplete = requestedModules.some(
-    (m: any) => m.status === "PENDING" || m.status === "RUNNING"
+    (m: any) =>
+      m.status === "RUNNING" ||
+      (m.status === "PENDING" && !(claimCheckFailed && m.moduleId === "CLAIM_DETAILS"))
   );
 
   if (hasIncomplete) {

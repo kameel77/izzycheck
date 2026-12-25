@@ -30,6 +30,10 @@ function extractCodes(raw: unknown): string[] {
   return single ? [single] : [];
 }
 
+// Plain Error on purpose: an incomplete answer is retryable and must never read as "no damage".
+const INCOMPLETE_HAS_HISTORY = "AUDATEX_CHE_ERROR: Audatex zwrócił niepełną odpowiedź o historii szkód.";
+const INCOMPLETE_DETAILS = "AUDATEX_CHE_ERROR: Audatex zwrócił niepełną odpowiedź ze szczegółami szkód.";
+
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
   trimValues: true,
@@ -135,7 +139,7 @@ export class AudatexHistoryAdapter {
     const returnVal = outerObj["SOAP-ENV:Envelope"]?.["SOAP-ENV:Body"]?.["ns2:hasHistoryResponse"]?.["ns2:hasHistoryReturn"];
 
     if (!returnVal) {
-      throw new NonRetryableError("AUDATEX_CHE_ERROR: Brak odpowiedzi hasHistoryReturn w komunikacie SOAP CHE.");
+      throw new Error(INCOMPLETE_HAS_HISTORY);
     }
 
     const innerXml = typeof returnVal === "string" ? returnVal : String(returnVal);
@@ -143,10 +147,14 @@ export class AudatexHistoryAdapter {
     const rootNode = innerObj["claim-history"];
 
     if (!rootNode) {
-      throw new NonRetryableError("AUDATEX_CHE_ERROR: Wewnętrzny XML CDATA nie zawiera elementu claim-history.");
+      throw new Error(INCOMPLETE_HAS_HISTORY);
     }
 
-    const hasHistory = String(rootNode["result"]) === "true";
+    const result = String(rootNode["result"]).trim().toLowerCase();
+    if (result !== "true" && result !== "false") {
+      throw new Error(INCOMPLETE_HAS_HISTORY);
+    }
+    const hasHistory = result === "true";
     const photosStatus = rootNode["photosStatus"] || "NO_PHOTOS";
 
     return {
@@ -165,12 +173,17 @@ export class AudatexHistoryAdapter {
     const returnVal = outerObj["SOAP-ENV:Envelope"]?.["SOAP-ENV:Body"]?.["ns2:getDetailsResponse"]?.["ns2:getDetailsReturn"];
 
     if (!returnVal) {
-      throw new NonRetryableError("AUDATEX_CHE_ERROR: Brak odpowiedzi getDetailsReturn w komunikacie SOAP CHE.");
+      throw new Error(INCOMPLETE_DETAILS);
     }
 
     const innerXml = typeof returnVal === "string" ? returnVal : String(returnVal);
     const innerObj = xmlParser.parse(innerXml);
-    const resultNode = innerObj["claim-history"]?.["result"];
+    const rootNode = innerObj["claim-history"];
+    const resultNode = rootNode?.["result"];
+
+    if (resultNode === undefined) {
+      throw new Error(INCOMPLETE_DETAILS);
+    }
 
     if (!resultNode) {
       return { claims: [] };
@@ -296,12 +309,11 @@ export class AudatexHistoryAdapter {
           console.error(`[AUDATEX_CHE_ERROR] Service: Audatex CHE | HTTP Status: ${res.status} | ResponseHash: ${responseHash} | Attempt: ${attempt}`);
 
           const sanitizedMessage = `AUDATEX_CHE_ERROR: Błąd serwera historii szkód Audatex (HTTP ${res.status}).`;
-          const nonRetryable = new NonRetryableError(sanitizedMessage);
-
           if (res.status < 502 || res.status > 504) {
-            throw nonRetryable;
+            throw new NonRetryableError(sanitizedMessage);
           }
-          lastError = nonRetryable;
+          // Transient gateway error: retryable, handled by the backoff in catch.
+          throw new Error(sanitizedMessage);
         } else {
           return await res.text();
         }

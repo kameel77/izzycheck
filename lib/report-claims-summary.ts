@@ -32,3 +32,35 @@ export function getClaimsHistoryPresentation({
 
   return "UNAVAILABLE";
 }
+
+export type ClaimsListStatus =
+  | "CLAIMS"
+  | "HISTORY_DETECTED"
+  | "NO_HISTORY"
+  | "CHECK_FAILED"
+  | "IN_PROGRESS"
+  | "NOT_CHECKED";
+
+export function getClaimsListStatus({
+  claimCount,
+  claimCheckStatus,
+}: {
+  claimCount: number;
+  claimCheckStatus?: string;
+}): ClaimsListStatus {
+  if (claimCount > 0) return "CLAIMS";
+
+  switch (claimCheckStatus) {
+    case "SUCCEEDED":
+      return "HISTORY_DETECTED";
+    case "NO_DATA":
+      return "NO_HISTORY";
+    case "FAILED":
+      return "CHECK_FAILED";
+    case "PENDING":
+    case "RUNNING":
+      return "IN_PROGRESS";
+    default:
+      return "NOT_CHECKED";
+  }
+}

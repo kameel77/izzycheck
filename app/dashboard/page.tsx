@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Car, FileText, AlertTriangle, ShieldCheck, Plus, ArrowUpRight, Search, CheckCircle2, Clock } from "lucide-react";
+import { getClaimsListStatus } from "@/lib/report-claims-summary";
+import { ClaimsStatusBadge } from "@/components/report/ClaimsStatusBadge";
 
 export default function DashboardPage() {
   const [reports, setReports] = useState<any[]>([]);
@@ -22,8 +24,14 @@ export default function DashboardPage() {
   }, []);
 
   const totalReports = reports.length;
-  const claimsFoundCount = reports.filter((r) => r.damageClaims && r.damageClaims.length > 0).length;
-  const noClaimsCount = Math.max(0, totalReports - claimsFoundCount);
+  const claimsStatuses = reports.map((r) =>
+    getClaimsListStatus({
+      claimCount: r.damageClaims?.length ?? 0,
+      claimCheckStatus: r.moduleResults?.find((m: any) => m.moduleId === "CLAIM_CHECK")?.status,
+    })
+  );
+  const claimsFoundCount = claimsStatuses.filter((s) => s === "CLAIMS" || s === "HISTORY_DETECTED").length;
+  const noClaimsCount = claimsStatuses.filter((s) => s === "NO_HISTORY").length;
   const valuedReportsCount = reports.filter((r) => r.vehicleSnapshot?.marketPriceCob).length;
 
   return (
@@ -84,7 +92,7 @@ export default function DashboardPage() {
             </div>
           </div>
           <p className="mt-3 text-3xl font-bold text-emerald-600 dark:text-emerald-400">{noClaimsCount}</p>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Pojazdy bez wykrytych wpisów szkodowych</p>
+          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Sprawdzone, bez wpisów w bazie Audatex</p>
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5 backdrop-blur-sm shadow-sm dark:border-slate-800 dark:bg-slate-900/60">
@@ -151,7 +159,6 @@ export default function DashboardPage() {
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700 dark:divide-slate-800/60 dark:text-slate-300">
                 {reports.slice(0, 5).map((r) => {
-                  const hasClaims = r.damageClaims && r.damageClaims.length > 0;
                   return (
                     <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                       <td className="px-4 py-3.5 font-medium text-slate-900 dark:text-white">
@@ -165,15 +172,7 @@ export default function DashboardPage() {
                         {r.vehicleSnapshot?.marketPriceCob ? `${r.vehicleSnapshot.marketPriceCob.toLocaleString("pl-PL")} PLN` : "—"}
                       </td>
                       <td className="px-4 py-3.5">
-                        {hasClaims ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 px-2.5 py-0.5 text-[11px] font-medium text-red-600 dark:text-red-400 border border-red-500/20">
-                            Wpisy szkód ({r.damageClaims.length})
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                            Brak wpisów
-                          </span>
-                        )}
+                        <ClaimsStatusBadge report={r} />
                       </td>
                       <td className="px-4 py-3.5 text-slate-500 dark:text-slate-400">{r.createdBy?.name || "Operator"}</td>
                       <td className="px-4 py-3.5 text-right">
