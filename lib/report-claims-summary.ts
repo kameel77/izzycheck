@@ -64,3 +64,41 @@ export function getClaimsListStatus({
       return "NOT_CHECKED";
   }
 }
+
+export const SHORT_VIN_BADGE = "Niepełne dopasowanie VIN";
+export const SHORT_VIN_TITLE = "Część wpisów dopasowano tylko po 5 ostatnich znakach VIN";
+export const SHORT_VIN_ALL_TITLE = "Wpisy dopasowano tylko po 5 ostatnich znakach VIN";
+export const SHORT_VIN_BODY =
+  "Takie wpisy mogą dotyczyć innego pojazdu. Przed decyzją potwierdź je, porównując markę, model, przebieg i datę zdarzenia.";
+
+/** Vehicle named in the Audatex record, shown next to a short match so the reader can compare it. */
+export function shortVinVehicleText(makeModel?: string | null): string {
+  return `Pojazd we wpisie Audatex: ${makeModel || "brak danych"}`;
+}
+
+function parseMetadata(raw: string | null | undefined): any {
+  try {
+    return raw ? JSON.parse(raw) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Short-VIN matches from the raw module responseMetadata; older reports have none of these fields. */
+export function getShortVinInfo({
+  checkMetadata,
+  detailsMetadata,
+}: {
+  checkMetadata?: string | null;
+  detailsMetadata?: string | null;
+}): { claimIds: Set<string>; anyShortVin: boolean; onlyShortVin: boolean } {
+  const check = parseMetadata(checkMetadata);
+  const ids = parseMetadata(detailsMetadata)?.shortVinClaimIds;
+  const claimIds = new Set<string>(Array.isArray(ids) ? ids : []);
+  return {
+    claimIds,
+    // The check can report short matches even when no single record could be identified as one.
+    anyShortVin: claimIds.size > 0 || check?.isShortVin === true,
+    onlyShortVin: check?.isShortVin === true && check?.isFullVin === false,
+  };
+}

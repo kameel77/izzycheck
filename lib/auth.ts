@@ -35,6 +35,7 @@ export async function getFreshUser(userId: string) {
       canGenerateClaimDetails: true,
       canViewOrgReports: true,
       organization: null,
+      ...globalThis.__mockFreshUser,
     };
   }
 
@@ -70,6 +71,8 @@ export async function getFreshUser(userId: string) {
 
 declare global {
   var __mockCurrentUser: JWTPayload | null | undefined;
+  /** Current DB state that differs from the session, e.g. a disabled account. */
+  var __mockFreshUser: { role?: JWTPayload["role"]; isActive?: boolean; organization?: any } | undefined;
 }
 
 export async function hashPassword(password: string): Promise<string> {

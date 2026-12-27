@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth-user";
 import { AudatexValuationAdapter } from "@/lib/audatex/valuation";
 import { AudatexHistoryAdapter } from "@/lib/audatex/history";
 import { prisma } from "@/lib/db";
@@ -26,32 +26,17 @@ const isProvided = (value: unknown) => value !== undefined && value !== null && 
 
 export async function POST(req: Request) {
   try {
-    const sessionUser = await getCurrentUser();
-    if (!sessionUser) {
-      return NextResponse.json({ error: "Brak autoryzacji. Zaloguj się ponownie." }, { status: 401 });
-    }
+    const auth = await requireUser();
+    if ("error" in auth) return auth.error;
+    const freshUser = auth.user;
 
     // Rate Limit: max 10 report creations per minute per user
-    const rateCheck = isRateLimited("reports_create", sessionUser.userId, 10, 60000);
+    const rateCheck = isRateLimited("reports_create", freshUser.id, 10, 60000);
     if (rateCheck.limited) {
       return NextResponse.json(
         { error: `Zbyt wiele zapytań o raporty. Odczekaj ${Math.ceil(rateCheck.resetMs / 1000)} sekund przed kolejnym zapytaniem.` },
         { status: 429 }
       );
-    }
-
-    // Fetch fresh user from database to ensure up-to-date permissions & active status
-    const freshUser = await prisma.user.findUnique({
-      where: { id: sessionUser.userId },
-      include: { organization: true },
-    });
-
-    if (!freshUser || !freshUser.isActive) {
-      return NextResponse.json({ error: "Konto użytkownika jest nieaktywne lub nie istnieje." }, { status: 401 });
-    }
-
-    if (freshUser.role !== "ADMIN" && freshUser.organization && !freshUser.organization.isActive) {
-      return NextResponse.json({ error: "Organizacja została zablokowana." }, { status: 403 });
     }
 
     const body = await req.json();
@@ -177,7 +162,11 @@ export async function POST(req: Request) {
 
     // 4b. Credit gate: a PREPAID organization needs credits for every requested paid module
     if (freshUser.organization) {
-      const prepaid = isPrepaid(freshUser.organization);
+      const billing = await prisma.organization.findUnique({
+        where: { id: freshUser.organization.id },
+        select: { billingMode: true },
+      });
+      const prepaid = isPrepaid(billing);
       // A stale hold would otherwise show a false 402; give its credit back before reading the balance.
       if (prepaid) {
         await releaseStaleHolds(prisma, freshUser.organization.id, new Date(Date.now() - STALE_LOCK_MS));

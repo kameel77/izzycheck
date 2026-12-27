@@ -2,15 +2,13 @@ import { NextResponse } from "next/server";
 import { hashPassword } from "@/lib/auth";
 import { decodePasswordResetUserId, verifyPasswordResetToken } from "@/lib/auth-reset";
 import { prisma } from "@/lib/db";
-import { isRateLimited } from "@/lib/rate-limit";
+import { getClientIp, isRateLimited } from "@/lib/rate-limit";
 
 const INVALID_TOKEN_MESSAGE = "Link do resetu hasła jest nieprawidłowy lub wygasł.";
 
 export async function POST(req: Request) {
   try {
-    const forwarded = req.headers.get("x-forwarded-for");
-    const realIp = req.headers.get("x-real-ip");
-    const clientIp = forwarded ? forwarded.split(",")[0].trim() : realIp || "127.0.0.1";
+    const clientIp = getClientIp(req.headers);
 
     const rateCheck = isRateLimited("auth_reset_password", clientIp, 10, 60_000);
     if (rateCheck.limited) {

@@ -38,3 +38,22 @@ export function isRateLimited(
   record.count++;
   return { limited: false, remaining: maxAllowed - record.count, resetMs: record.resetTime - now };
 }
+
+/** Forgets the attempts counted so far for this key. */
+export function resetRateLimit(namespace: string, key: string): void {
+  stores.get(namespace)?.delete(key);
+}
+
+/**
+ * Client IP as seen by the nearest proxy: the LAST x-forwarded-for entry.
+ * Earlier entries are client-supplied and can be forged.
+ */
+export function getClientIp(headers: Headers): string {
+  const forwarded = headers
+    .get("x-forwarded-for")
+    ?.split(",")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .pop();
+  return forwarded || headers.get("x-real-ip") || "127.0.0.1";
+}

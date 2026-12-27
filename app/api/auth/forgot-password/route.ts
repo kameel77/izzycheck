@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createPasswordResetToken } from "@/lib/auth-reset";
 import { prisma } from "@/lib/db";
 import { getAppUrl, sendPasswordResetLinkEmail } from "@/lib/mail/mailer";
-import { isRateLimited } from "@/lib/rate-limit";
+import { getClientIp, isRateLimited } from "@/lib/rate-limit";
 
 const GENERIC_SUCCESS_MESSAGE =
   "Jeśli konto o podanym adresie istnieje, wysłaliśmy link do resetu hasła.";
@@ -21,9 +21,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Podaj prawidłowy adres e-mail." }, { status: 400 });
     }
 
-    const forwarded = req.headers.get("x-forwarded-for");
-    const realIp = req.headers.get("x-real-ip");
-    const clientIp = forwarded ? forwarded.split(",")[0].trim() : realIp || "127.0.0.1";
+    const clientIp = getClientIp(req.headers);
 
     const ipRateCheck = isRateLimited("auth_forgot_ip", clientIp, 10, 60_000);
     const emailRateCheck = isRateLimited("auth_forgot_email", normalizedEmail, 3, 60_000);

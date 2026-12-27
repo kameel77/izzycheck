@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { test } from "node:test";
-import { getClaimsHistoryPresentation, getClaimsListStatus } from "../../report-claims-summary.ts";
+import { getClaimsHistoryPresentation, getClaimsListStatus, getShortVinInfo } from "../../report-claims-summary.ts";
 
 test("reports detected history when hasHistory succeeded but details were not requested", () => {
   assert.strictEqual(
@@ -76,4 +76,40 @@ test("list status: maps every CLAIM_CHECK status, NO_HISTORY only for NO_DATA", 
   for (const [claimCheckStatus, expected] of cases) {
     assert.strictEqual(getClaimsListStatus({ claimCount: 0, claimCheckStatus }), expected, String(claimCheckStatus));
   }
+});
+
+test("getShortVinInfo returns nothing for missing, broken and old metadata", () => {
+  for (const raw of [null, undefined, "", "{broken", "null", JSON.stringify({ hasHistory: true, claimsCount: 2 })]) {
+    const info = getShortVinInfo({ checkMetadata: raw, detailsMetadata: raw });
+    assert.strictEqual(info.claimIds.size, 0, String(raw));
+    assert.strictEqual(info.onlyShortVin, false, String(raw));
+    assert.strictEqual(info.anyShortVin, false, String(raw));
+  }
+});
+
+test("getShortVinInfo reads the short-match claim ids", () => {
+  const info = getShortVinInfo({
+    checkMetadata: JSON.stringify({ isShortVin: true, isFullVin: true }),
+    detailsMetadata: JSON.stringify({ shortVinClaimIds: ["a", "b"] }),
+  });
+  assert.deepStrictEqual([...info.claimIds], ["a", "b"]);
+  assert.strictEqual(info.onlyShortVin, false);
+});
+
+test("getShortVinInfo flags a history found only by the short VIN", () => {
+  const info = getShortVinInfo({
+    checkMetadata: JSON.stringify({ isShortVin: true, isFullVin: false }),
+    detailsMetadata: null,
+  });
+  assert.strictEqual(info.onlyShortVin, true);
+  assert.strictEqual(info.claimIds.size, 0);
+});
+
+test("getShortVinInfo reports short matches even when no record could be identified", () => {
+  const info = getShortVinInfo({
+    checkMetadata: JSON.stringify({ isShortVin: true, isFullVin: true }),
+    detailsMetadata: JSON.stringify({ shortVinClaimIds: [] }),
+  });
+  assert.strictEqual(info.anyShortVin, true);
+  assert.strictEqual(info.onlyShortVin, false);
 });

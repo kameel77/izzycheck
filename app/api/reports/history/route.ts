@@ -1,18 +1,12 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser, getFreshUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth-user";
 import { prisma } from "@/lib/db";
 
 export async function GET(req: Request) {
   try {
-    const sessionUser = await getCurrentUser();
-    if (!sessionUser) {
-      return NextResponse.json({ error: "Brak autoryzacji." }, { status: 401 });
-    }
-
-    const freshUser = await getFreshUser(sessionUser.userId);
-    if (!freshUser || !freshUser.isActive) {
-      return NextResponse.json({ error: "Konto użytkownika jest nieaktywne lub nie istnieje." }, { status: 401 });
-    }
+    const auth = await requireUser();
+    if ("error" in auth) return auth.error;
+    const freshUser = auth.user;
 
     const { searchParams } = new URL(req.url);
     const searchVin = searchParams.get("vin")?.trim().toUpperCase();

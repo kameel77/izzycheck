@@ -128,6 +128,8 @@ export interface DamageClaimDetail {
   affectedZones: string[]; // List of 28 body zones & glass zones
   significantParts: string[]; // List of part group names (e.g. Passive safety, Braking system)
   damageAssessment?: DamageAssessment;
+  /** true: matched only by the last 5 VIN characters (possibly another vehicle); undefined: unknown. */
+  isShortVinMatch?: boolean;
 }
 
 export interface ClaimDetailsResult {

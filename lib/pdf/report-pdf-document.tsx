@@ -50,6 +50,7 @@ import {
   AON_SUSPECTED_TOTAL_LOSS_TITLE,
   AON_SUSPECTED_TOTAL_LOSS_BODY,
 } from "./pdf-format.ts";
+import { SHORT_VIN_BADGE, shortVinVehicleText } from "../report-claims-summary.ts";
 import pkg from "../../package.json" with { type: "json" };
 
 // Register local Unicode TTF font for Polish characters (ą ć ę ł ń ó ś ź ż Ą Ć Ę Ł Ń Ó Ś Ź Ż)
@@ -686,7 +687,14 @@ function renderClaimsOverviewTable(claims: ReportPdfClaimItem[]) {
                 <Badge tone="caution">Prawdopodobnie ta sama szkoda</Badge>
               </View>
             )}
-            {!c.isTotalLoss && !c.isAon && c.probableWith.length === 0 && <Text style={{ color: COLORS.muted }}>—</Text>}
+            {c.isShortVinMatch && (
+              <View style={{ flexDirection: "row", marginTop: c.isTotalLoss || c.isAon || c.probableWith.length > 0 ? 3 : 0 }}>
+                <Badge tone="caution">{SHORT_VIN_BADGE}</Badge>
+              </View>
+            )}
+            {!c.isTotalLoss && !c.isAon && c.probableWith.length === 0 && !c.isShortVinMatch && (
+              <Text style={{ color: COLORS.muted }}>—</Text>
+            )}
           </View>
         </View>
       ))}
@@ -906,6 +914,11 @@ export function ReportPdfDocument({ model }: { model: ReportPdfViewModel }): Rea
         {showClaimsHistorySection && (
           <>
             <SectionTitle number={nums.claims}>Historia szkód</SectionTitle>
+            {model.shortVinNotice && (
+              <Notice tone="caution" title={model.shortVinNotice.title}>
+                {model.shortVinNotice.body}
+              </Notice>
+            )}
             {model.claimsHistoryPresentation === "CLAIM_DETAILS_AVAILABLE" && (
               <>
                 {renderClaimsTimeline(model)}
@@ -1088,7 +1101,11 @@ function ClaimPage({
         {claim.isTotalLoss && <Badge tone="risk">Szkoda całkowita</Badge>}
         {!claim.isTotalLoss && claim.isAon && <Badge tone="risk">Podejrzenie: szkoda całkowita</Badge>}
         {claim.probableWith.length > 0 && <Badge tone="caution">Prawdopodobnie ta sama szkoda</Badge>}
+        {claim.isShortVinMatch && <Badge tone="caution">{SHORT_VIN_BADGE}</Badge>}
       </View>
+      {claim.isShortVinMatch && (
+        <Text style={[styles.caption, { marginTop: -4, marginBottom: 6 }]}>{shortVinVehicleText(claim.makeModel)}</Text>
+      )}
       {claim.dedupKind === "MERGED" && (
         <Text style={[styles.caption, { marginTop: -4, marginBottom: 6 }]}>
           {`Najnowsza z ${claim.earlierAssessments.length + 1} wycen tej szkody`}
@@ -1146,6 +1163,13 @@ function ClaimPage({
           {AON_SUSPECTED_TOTAL_LOSS_BODY}
         </Notice>
       )}
+
+      {model.shortVinNotice &&
+        (claim.isShortVinMatch || claim.earlierAssessments.some((e) => e.isShortVinMatch)) && (
+          <Notice tone="caution" title={model.shortVinNotice.title}>
+            {model.shortVinNotice.body}
+          </Notice>
+        )}
 
       {/* Legend: only categories present in this claim */}
       {legendCategories.length > 0 && (
@@ -1243,10 +1267,13 @@ function ClaimPage({
               <View style={{ width: "18%" }}>
                 <DamageAmount value={e.damageValue} currency={e.currency} shortCaption />
               </View>
-              <View style={{ width: "22%", flexDirection: "row" }}>
+              <View style={{ width: "22%", flexDirection: e.isShortVinMatch ? "column" : "row", alignItems: e.isShortVinMatch ? "flex-start" : undefined }}>
                 {e.isTotalLoss && <Badge tone="risk">Szkoda całkowita</Badge>}
+                {e.isShortVinMatch && <Badge tone="caution">{SHORT_VIN_BADGE}</Badge>}
               </View>
-              <Text style={{ width: "38%", fontSize: TYPE.caption, color: COLORS.muted }}>{e.claimId}</Text>
+              <Text style={{ width: "38%", fontSize: TYPE.caption, color: COLORS.muted }}>
+                {e.isShortVinMatch ? `${e.claimId}\n${shortVinVehicleText(e.makeModel)}` : e.claimId}
+              </Text>
             </View>
           ))}
         </View>

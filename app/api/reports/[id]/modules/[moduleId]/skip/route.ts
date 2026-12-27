@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser, getFreshUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth-user";
 import { ModuleExecutionError } from "@/lib/reports/module-executor";
 import { skipReportModule } from "@/lib/reports/skip-module";
 import { prisma } from "@/lib/db";
@@ -10,19 +10,9 @@ export async function POST(
   { params }: { params: Promise<{ id: string; moduleId: string }> }
 ) {
   try {
-    const sessionUser = await getCurrentUser();
-    if (!sessionUser) {
-      return NextResponse.json({ error: "Brak autoryzacji. Zaloguj się ponownie." }, { status: 401 });
-    }
-
-    const freshUser = await getFreshUser(sessionUser.userId);
-    if (!freshUser || !freshUser.isActive) {
-      return NextResponse.json({ error: "Konto użytkownika jest nieaktywne lub nie istnieje." }, { status: 401 });
-    }
-
-    if (freshUser.role !== "ADMIN" && freshUser.organization && !freshUser.organization.isActive) {
-      return NextResponse.json({ error: "Organizacja została zablokowana." }, { status: 403 });
-    }
+    const auth = await requireUser();
+    if ("error" in auth) return auth.error;
+    const freshUser = auth.user;
 
     const resolvedParams = await params;
     const { id: reportId, moduleId: rawModuleId } = resolvedParams;

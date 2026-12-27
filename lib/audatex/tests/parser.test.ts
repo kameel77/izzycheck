@@ -216,6 +216,33 @@ describe("Audatex Integration Adapters", () => {
     assert.deepStrictEqual(res, { claims: [] });
   });
 
+  test("getDetails marks a claim whose own <vin> differs from the requested VIN as a short VIN match", () => {
+    const vin = "WBA3N51030KS15173";
+    const claimXml = (id: string, claimVin?: string) =>
+      `<claim id="${id}">${claimVin === undefined ? "" : `<vin>${claimVin}</vin>`}<assessment/></claim>`;
+    // the response-level <vin> must not be taken for a claim's VIN
+    const xml = cheEnvelope(
+      "getDetails",
+      `<claim-history><vin>${vin}</vin><result>${[
+        claimXml("full", vin),
+        claimXml("masked", "XXXXXXXXXXXX15173"),
+        claimXml("lower", `  ${vin.toLowerCase()}  `),
+        claimXml("missing"),
+        claimXml("empty", ""),
+      ].join("")}</result></claim-history>`,
+    );
+
+    const res = (historyAdapter as any).parseGetDetailsXml(xml, ` ${vin.toLowerCase()} `);
+    assert.deepStrictEqual(
+      res.claims.map((c: any) => [c.claimId, c.isShortVinMatch]),
+      [["full", false], ["masked", true], ["lower", false], ["missing", undefined], ["empty", undefined]],
+    );
+    assert.ok(!JSON.stringify(res).includes("XXXXXXXXXXXX15173"), "the returned VIN is not kept");
+
+    const unknown = (historyAdapter as any).parseGetDetailsXml(xml);
+    assert.ok(unknown.claims.every((c: any) => c.isShortVinMatch === undefined));
+  });
+
   test("EvaluateCarFull 200 without a positive price marks the valuation unavailable (retryable)", async () => {
     const responses = [
       "",

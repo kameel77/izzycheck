@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser, getFreshUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth-user";
 import { prisma } from "@/lib/db";
 import { buildLedgerWhere, LEDGER_ENTRY_SELECT } from "@/lib/billing/ledger";
 
@@ -7,15 +7,9 @@ const PAGE_SIZE = 50;
 
 export async function GET(request: Request) {
   try {
-    const sessionUser = await getCurrentUser();
-    if (!sessionUser) {
-      return NextResponse.json({ error: "Brak autoryzacji. Zaloguj się ponownie." }, { status: 401 });
-    }
-
-    const freshUser = await getFreshUser(sessionUser.userId);
-    if (!freshUser || !freshUser.isActive) {
-      return NextResponse.json({ error: "Konto użytkownika jest nieaktywne lub nie istnieje." }, { status: 401 });
-    }
+    const auth = await requireUser();
+    if ("error" in auth) return auth.error;
+    const freshUser = auth.user;
 
     const organizationId = freshUser.organizationId;
     if (!organizationId) {

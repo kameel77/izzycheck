@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
-import { comparePassword, createToken, hashPassword } from "@/lib/auth";
-import { prisma } from "@/lib/db";
-import { isRateLimited } from "@/lib/rate-limit";
+import { comparePassword, createToken, hashPassword } from "../../../../lib/auth.ts";
+import { prisma } from "../../../../lib/db.ts";
+import { getClientIp, isRateLimited, resetRateLimit } from "../../../../lib/rate-limit.ts";
+
+// bcrypt hash of a random string: unknown e-mails cost the same time as known ones.
+const DUMMY_PASSWORD_HASH = "$2a$10$uoIdU0Pd092F/2BxhVG5juFSb8TqeICgMyNzVFmdLonANUEjTmv.i";
 
 export async function POST(req: Request) {
   try {
@@ -13,15 +16,22 @@ export async function POST(req: Request) {
 
     const normalizedEmail = String(email).toLowerCase().trim();
 
-    const forwarded = req.headers.get("x-forwarded-for");
-    const realIp = req.headers.get("x-real-ip");
-    const clientIp = forwarded ? forwarded.split(",")[0].trim() : (realIp || "127.0.0.1");
+    const clientIp = getClientIp(req.headers);
 
     // Rate limit: max 5 login attempts per minute per IP + email combination
     const rateCheck = isRateLimited("auth_login", `${clientIp}:${normalizedEmail}`, 5, 60000);
     if (rateCheck.limited) {
       return NextResponse.json(
         { error: `Zbyt wiele prób logowania. Spróbuj ponownie za ${Math.ceil(rateCheck.resetMs / 1000)} sekund.` },
+        { status: 429 }
+      );
+    }
+
+    // Rate limit: max 20 failed attempts per 15 minutes per account, whatever the IP
+    const accountCheck = isRateLimited("auth_login_account", normalizedEmail, 20, 15 * 60000);
+    if (accountCheck.limited) {
+      return NextResponse.json(
+        { error: `Zbyt wiele prób logowania. Spróbuj ponownie za ${Math.ceil(accountCheck.resetMs / 1000)} sekund.` },
         { status: 429 }
       );
     }
@@ -49,9 +59,13 @@ export async function POST(req: Request) {
       }
     }
 
-    if (!user) {
+    // Password first: account state is only disclosed to someone who knows it.
+    const isValid = await comparePassword(String(password), user?.passwordHash ?? DUMMY_PASSWORD_HASH);
+    if (!user || !isValid) {
       return NextResponse.json({ error: "Nieprawidłowy e-mail lub hasło." }, { status: 401 });
     }
+
+    resetRateLimit("auth_login_account", normalizedEmail);
 
     if (!user.isActive) {
       return NextResponse.json(
@@ -65,11 +79,6 @@ export async function POST(req: Request) {
         { error: "Twoja organizacja została zablokowana. Skontaktuj się z administratorem systemu." },
         { status: 403 }
       );
-    }
-
-    const isValid = await comparePassword(password, user.passwordHash);
-    if (!isValid) {
-      return NextResponse.json({ error: "Nieprawidłowy e-mail lub hasło." }, { status: 401 });
     }
 
     const tokenPayload = {

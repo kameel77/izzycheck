@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser, getFreshUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth-user";
 import { prisma } from "@/lib/db";
 import { CheckoutError, createCheckout } from "@/lib/billing/orders";
 import { createProformaOrder, isProformaEnabled } from "@/lib/billing/proforma";
@@ -39,15 +39,9 @@ const ORDER_LIST_SELECT = {
 
 export async function POST(request: Request) {
   try {
-    const sessionUser = await getCurrentUser();
-    if (!sessionUser) {
-      return NextResponse.json({ error: "Brak autoryzacji. Zaloguj się ponownie." }, { status: 401 });
-    }
-
-    const freshUser = await getFreshUser(sessionUser.userId);
-    if (!freshUser || !freshUser.isActive) {
-      return NextResponse.json({ error: "Konto użytkownika jest nieaktywne lub nie istnieje." }, { status: 401 });
-    }
+    const auth = await requireUser();
+    if ("error" in auth) return auth.error;
+    const freshUser = auth.user;
 
     let body: unknown;
     let bodyParsed = true;
@@ -173,15 +167,9 @@ export async function POST(request: Request) {
 
 export async function GET(request: Request) {
   try {
-    const sessionUser = await getCurrentUser();
-    if (!sessionUser) {
-      return NextResponse.json({ error: "Brak autoryzacji. Zaloguj się ponownie." }, { status: 401 });
-    }
-
-    const freshUser = await getFreshUser(sessionUser.userId);
-    if (!freshUser || !freshUser.isActive) {
-      return NextResponse.json({ error: "Konto użytkownika jest nieaktywne lub nie istnieje." }, { status: 401 });
-    }
+    const auth = await requireUser();
+    if ("error" in auth) return auth.error;
+    const freshUser = auth.user;
 
     const organizationId = freshUser.organizationId;
     if (!organizationId) {

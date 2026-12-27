@@ -9,6 +9,10 @@ import { VehicleTechnicalSpec } from "../audatex/types.ts";
 import {
   ClaimsHistoryPresentation,
   getClaimsHistoryPresentation,
+  getShortVinInfo,
+  SHORT_VIN_ALL_TITLE,
+  SHORT_VIN_BODY,
+  SHORT_VIN_TITLE,
 } from "../report-claims-summary.ts";
 import { DedupSummary, formatDateTimeWarsaw } from "./pdf-format.ts";
 import { dedupeRawClaims } from "../reports/claim-dedup.ts";
@@ -21,6 +25,8 @@ export interface ReportPdfEarlierAssessment {
   damageValue?: number;
   currency: string;
   isTotalLoss: boolean;
+  isShortVinMatch: boolean;
+  makeModel?: string;
 }
 
 export interface ReportPdfClaimItem {
@@ -43,6 +49,7 @@ export interface ReportPdfClaimItem {
   earlierAssessments: ReportPdfEarlierAssessment[];
   /** 1-based claim numbers of the other items that probably describe the same accident. */
   probableWith: number[];
+  isShortVinMatch: boolean;
 }
 
 export interface ReportPdfViewModel {
@@ -81,6 +88,8 @@ export interface ReportPdfViewModel {
   claimCheckStatus?: string;
   claimDetailsStatus?: string;
   claimsHistoryPresentation: ClaimsHistoryPresentation;
+  /** Set only when some entries were matched by the last 5 VIN characters. */
+  shortVinNotice?: { title: string; body: string };
 }
 
 export function buildReportPdfViewModel(report: any): ReportPdfViewModel {
@@ -97,6 +106,10 @@ export function buildReportPdfViewModel(report: any): ReportPdfViewModel {
   const techSpec = snapshot?.technicalSpecJson ? JSON.parse(snapshot.technicalSpecJson) : undefined;
 
   const dedup = dedupeRawClaims<any>(rawClaims);
+  const shortVin = getShortVinInfo({
+    checkMetadata: checkModule?.responseMetadata,
+    detailsMetadata: detailsModule?.responseMetadata,
+  });
 
   const claims: ReportPdfClaimItem[] = dedup.items.map((item, idx: number) => {
     const c: any = item.primary;
@@ -144,10 +157,24 @@ export function buildReportPdfViewModel(report: any): ReportPdfViewModel {
         damageValue: e.damageValue ?? undefined,
         currency: e.currency || "PLN",
         isTotalLoss: Boolean(e.isTotalLoss),
+        isShortVinMatch: shortVin.claimIds.has(e.claimId),
+        makeModel: e.makeModel ?? undefined,
       })),
       probableWith: item.probableWith,
+      isShortVinMatch: shortVin.claimIds.has(c.claimId),
     };
   });
+
+  const claimsHistoryPresentation = getClaimsHistoryPresentation({
+    claimCount: claims.length,
+    claimCheckStatus: checkModule?.status,
+    claimDetailsStatus: detailsModule?.status,
+  });
+  const historyFound =
+    claimsHistoryPresentation !== "NO_HISTORY" && claimsHistoryPresentation !== "UNAVAILABLE";
+  const allShortVin =
+    shortVin.onlyShortVin ||
+    (rawClaims.length > 0 && rawClaims.every((c: any) => shortVin.claimIds.has(c.claimId)));
 
   return {
     reportId: report.id,
@@ -188,10 +215,10 @@ export function buildReportPdfViewModel(report: any): ReportPdfViewModel {
     valuationStatus: valModule?.status || "NIEWYKONANO",
     claimCheckStatus: checkModule?.status || "NIEWYKONANO",
     claimDetailsStatus: detailsModule?.status || "NIEWYKONANO",
-    claimsHistoryPresentation: getClaimsHistoryPresentation({
-      claimCount: claims.length,
-      claimCheckStatus: checkModule?.status,
-      claimDetailsStatus: detailsModule?.status,
-    }),
+    claimsHistoryPresentation,
+    shortVinNotice:
+      historyFound && shortVin.anyShortVin
+        ? { title: allShortVin ? SHORT_VIN_ALL_TITLE : SHORT_VIN_TITLE, body: SHORT_VIN_BODY }
+        : undefined,
   };
 }

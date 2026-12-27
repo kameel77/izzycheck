@@ -230,6 +230,71 @@ describe("Module Executor, Concurrency Lock & Server-Side Dependencies", () => {
     assert.strictEqual(deletedClaims, true, "Must delete old claims on re-checking history");
     assert.strictEqual(detailsResetStatus, "PENDING", "Must reset dependent CLAIM_DETAILS to PENDING when history is found");
   });
+  describe("Short VIN match metadata", () => {
+    async function storedMetadata(moduleId: "CLAIM_CHECK" | "CLAIM_DETAILS", historyAdapter: any) {
+      const writes: any[] = [];
+      const mockPrisma: any = {
+        report: {
+          findUnique: async () => ({
+            id: "rep-short-1",
+            vin: "WBA3N51030KS15173",
+            firstRegistrationDate: "2021-04-15",
+            valuationDate: "2026-08-06",
+            status: "PROCESSING",
+            moduleResults: [
+              { id: "m-check", moduleId: "CLAIM_CHECK", status: moduleId === "CLAIM_CHECK" ? "PENDING" : "SUCCEEDED", retryCount: 0 },
+              { id: "m-details", moduleId: "CLAIM_DETAILS", status: "PENDING", retryCount: 0 },
+            ],
+            vehicleSnapshot: null,
+            damageClaims: [],
+          }),
+          update: async () => ({ id: "rep-short-1" }),
+        },
+        reportModuleResult: {
+          updateMany: async ({ data }: any) => {
+            writes.push(data);
+            return { count: 1 };
+          },
+          update: async ({ data }: any) => {
+            writes.push(data);
+            return data;
+          },
+        },
+        damageClaim: {
+          deleteMany: async () => ({ count: 0 }),
+          createMany: async () => ({ count: 0 }),
+        },
+        $transaction: async (fn: any) => fn(mockPrisma),
+      };
+      await executeReportModule("rep-short-1", moduleId, {
+        customPrisma: mockPrisma,
+        customHistoryAdapter: historyAdapter,
+        internal: true,
+      });
+      return JSON.parse(writes.find((w) => w.status === "SUCCEEDED" && w.responseMetadata).responseMetadata);
+    }
+
+    test("CLAIM_CHECK stores isShortVin and isFullVin", async () => {
+      const metadata = await storedMetadata("CLAIM_CHECK", {
+        checkClaimHistory: async () => ({ hasHistory: true, isShortVin: true, isFullVin: false, photosStatus: "NO_PHOTOS" }),
+      });
+      assert.strictEqual(metadata.isShortVin, true);
+      assert.strictEqual(metadata.isFullVin, false);
+    });
+
+    test("CLAIM_DETAILS stores the ids of short-match claims, possibly none", async () => {
+      const adapterFor = (claims: any[]) => ({ getClaimDetails: async () => ({ claims }) });
+      const mixed = await storedMetadata(
+        "CLAIM_DETAILS",
+        adapterFor([{ claimId: "a", isShortVinMatch: true }, { claimId: "b", isShortVinMatch: false }, { claimId: "c" }]),
+      );
+      assert.deepStrictEqual(mixed, { claimsCount: 3, shortVinClaimIds: ["a"] });
+
+      const none = await storedMetadata("CLAIM_DETAILS", adapterFor([{ claimId: "b" }]));
+      assert.deepStrictEqual(none.shortVinClaimIds, []);
+    });
+  });
+
   describe("Report ownership check (IDOR)", () => {
     function buildOwnershipPrisma(calls: { updateMany: number; update: number }) {
       const mockPrisma = {

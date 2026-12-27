@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser, getFreshUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth-user";
 import { prisma } from "@/lib/db";
 import { syncOrderWithPayu } from "@/lib/billing/orders";
 import { canResumePayment, canViewOrder } from "@/lib/billing/order-access";
@@ -39,15 +39,9 @@ const ORDER_SELECT = {
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const sessionUser = await getCurrentUser();
-    if (!sessionUser) {
-      return NextResponse.json({ error: "Brak autoryzacji. Zaloguj się ponownie." }, { status: 401 });
-    }
-
-    const freshUser = await getFreshUser(sessionUser.userId);
-    if (!freshUser || !freshUser.isActive) {
-      return NextResponse.json({ error: "Konto użytkownika jest nieaktywne lub nie istnieje." }, { status: 401 });
-    }
+    const auth = await requireUser();
+    if ("error" in auth) return auth.error;
+    const freshUser = auth.user;
 
     const { id } = await params;
     const notFound = () => NextResponse.json({ error: "Nie znaleziono zamówienia." }, { status: 404 });

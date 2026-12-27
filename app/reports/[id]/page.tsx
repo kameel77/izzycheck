@@ -23,7 +23,15 @@ import {
   Loader2,
   Coins,
 } from "lucide-react";
-import { getClaimsHistoryPresentation } from "@/lib/report-claims-summary";
+import {
+  getClaimsHistoryPresentation,
+  getShortVinInfo,
+  SHORT_VIN_ALL_TITLE,
+  SHORT_VIN_BADGE,
+  SHORT_VIN_BODY,
+  SHORT_VIN_TITLE,
+  shortVinVehicleText,
+} from "@/lib/report-claims-summary";
 import { DamageClaimVisualization } from "@/components/report/DamageClaimVisualization";
 import { DownloadReportPdfButton } from "@/components/report/DownloadReportPdfButton";
 import { sortEquipmentAlphabetically } from "@/lib/reports/equipment";
@@ -341,6 +349,24 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
   const historyDetectedWithoutDetails = claimsHistoryPresentation === "HISTORY_DETECTED_DETAILS_NOT_REQUESTED";
   const historyDetectedDetailsUnavailable = claimsHistoryPresentation === "HISTORY_DETECTED_DETAILS_UNAVAILABLE";
   const noClaimsFound = claimsHistoryPresentation === "NO_HISTORY";
+
+  const shortVin = getShortVinInfo({
+    checkMetadata: checkModule?.responseMetadata,
+    detailsMetadata: detailsModule?.responseMetadata,
+  });
+  const showShortVinNotice =
+    (hasClaims || historyDetectedWithoutDetails || historyDetectedDetailsUnavailable) &&
+    shortVin.anyShortVin;
+  const allShortVin =
+    shortVin.onlyShortVin ||
+    (rawClaims.length > 0 && rawClaims.every((c: any) => shortVin.claimIds.has(c.claimId)));
+  // Short matches may belong to another vehicle.
+  const forThisVehicle = showShortVinNotice ? "" : " dla tego pojazdu";
+  const shortVinSummaryBadge = showShortVinNotice && allShortVin && (
+    <span className="rounded-full border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+      {SHORT_VIN_BADGE}
+    </span>
+  );
 
   const formatPriceValue = (val: number) =>
     val.toLocaleString("pl-PL", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
@@ -917,11 +943,12 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
                       {AON_KPI_SUB}
                     </span>
                   )}
+                  {shortVinSummaryBadge}
                 </div>
                 <p className="text-xs text-slate-700 dark:text-slate-300">
                   {hasProbableClaims
-                    ? `W bazie odnaleziono ${entryCountLabel(dedup.entriesCount)} dla tego pojazdu, prawdopodobnie dotyczące ${claimCountGenitive(dedup.likelyEventsCount)}.`
-                    : `W bazie odnaleziono ${claims.length} zarejestrowane zdarzenia szkodowe dla tego pojazdu.`}
+                    ? `W bazie odnaleziono ${entryCountLabel(dedup.entriesCount)}${forThisVehicle}, prawdopodobnie dotyczące ${claimCountGenitive(dedup.likelyEventsCount)}.`
+                    : `W bazie odnaleziono ${claims.length} zarejestrowane zdarzenia szkodowe${forThisVehicle}.`}
                 </p>
                 {(hasMergedClaims || hasProbableClaims) && (
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -937,8 +964,9 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
               </div>
               <div className="space-y-1">
                 <h2 className="text-lg font-bold text-amber-800 dark:text-amber-400">Wykryto historię szkód</h2>
+                {shortVinSummaryBadge}
                 <p className="text-xs text-slate-700 dark:text-slate-300">
-                  Dla tego numeru VIN odnotowano zdarzenia szkodowe w bazie Audatex. Raport nie zawiera jednak szczegółowego wykazu uszkodzeń, ponieważ podczas tworzenia raportu nie wybrano opcji pobrania szczegółów szkód.
+                  {showShortVinNotice ? "Odnotowano" : "Dla tego numeru VIN odnotowano"} zdarzenia szkodowe w bazie Audatex. Raport nie zawiera jednak szczegółowego wykazu uszkodzeń, ponieważ podczas tworzenia raportu nie wybrano opcji pobrania szczegółów szkód.
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1">
                   Aby zobaczyć dokładną listę szkód i zakres uszkodzeń, utwórz nowy raport z zaznaczoną opcją szczegółów historii szkód.
@@ -952,8 +980,9 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
               </div>
               <div className="space-y-1">
                 <h2 className="text-lg font-bold text-amber-800 dark:text-amber-400">Wykryto historię szkód</h2>
+                {shortVinSummaryBadge}
                 <p className="text-xs text-slate-700 dark:text-slate-300">
-                  W bazie odnotowano historię szkód dla tego pojazdu, jednak szczegółowy wykaz zdarzeń nie jest dostępny w tym raporcie.
+                  W bazie odnotowano historię szkód{forThisVehicle}, jednak szczegółowy wykaz zdarzeń nie jest dostępny w tym raporcie.
                 </p>
               </div>
             </div>
@@ -978,6 +1007,20 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
             </div>
           )}
 
+          {showShortVinNotice && (
+            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-5 flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400 shrink-0">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="text-sm font-bold text-amber-800 dark:text-amber-300">
+                  {allShortVin ? SHORT_VIN_ALL_TITLE : SHORT_VIN_TITLE}
+                </h3>
+                <p className="text-xs text-amber-900/90 dark:text-amber-200/90">{SHORT_VIN_BODY}</p>
+              </div>
+            </div>
+          )}
+
           {hasClaims && (
             <div className="space-y-6">
               <h3 className="text-sm font-bold uppercase tracking-wider text-slate-900 dark:text-slate-300">Chronologiczny Wykaz Szkód</h3>
@@ -997,6 +1040,11 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
                                 Prawdopodobnie ta sama szkoda
                               </span>
                             )}
+                            {shortVin.claimIds.has(c.claimId) && (
+                              <span className="rounded-full border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                                {SHORT_VIN_BADGE}
+                              </span>
+                            )}
                             {item.isTotalLoss && (
                               <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-[10px] font-black uppercase text-white tracking-widest animate-pulse">
                                 SZKODA CAŁKOWITA
@@ -1012,6 +1060,9 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
                             </span>
                           </div>
                           <p className="text-xs text-slate-500 dark:text-slate-400">Identyfikator rekordu: {c.claimId}</p>
+                          {shortVin.claimIds.has(c.claimId) && (
+                            <p className="text-[11px] text-amber-700 dark:text-amber-300/80">{shortVinVehicleText(c.makeModel)}</p>
+                          )}
                           {item.dedupKind === "MERGED" && (
                             <p className="text-[11px] text-slate-500 dark:text-slate-400">
                               Najnowsza z {item.earlierAssessments.length + 1} wycen tej szkody
@@ -1086,6 +1137,11 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
                                     SZKODA CAŁKOWITA
                                   </span>
                                 )}
+                                {shortVin.claimIds.has(e.claimId) && (
+                                  <span className="rounded-full border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                                    {SHORT_VIN_BADGE}
+                                  </span>
+                                )}
                                 <span>
                                   {typeof e.damageValue !== "number" || e.damageValue <= 0
                                     ? "Brak kwoty"
@@ -1094,6 +1150,9 @@ export default function ReportDetailPage({ params }: { params: Promise<{ id: str
                                     : `${formatAmount(e.damageValue)} ${e.currency} netto (bez VAT)`}
                                 </span>
                                 <span className="text-[11px] text-slate-500">{e.claimId}</span>
+                                {shortVin.claimIds.has(e.claimId) && (
+                                  <span className="text-[11px] text-amber-700 dark:text-amber-300/80">{shortVinVehicleText(e.makeModel)}</span>
+                                )}
                               </li>
                             ))}
                           </ul>

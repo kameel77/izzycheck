@@ -101,7 +101,7 @@ export class AudatexHistoryAdapter {
    */
   async getClaimDetails(input: ClaimCheckInput): Promise<ClaimDetailsResult> {
     if (this.isMockMode) {
-      return this.parseGetDetailsXml(CHE_GET_DETAILS_RESPONSE);
+      return this.parseGetDetailsXml(CHE_GET_DETAILS_RESPONSE, input.vin);
     }
 
     const endpoint = cleanEnv(process.env.AUDATEX_CHE_ENDPOINT, "https://vin-history.eu.solera.com/service/ExternalVin");
@@ -131,7 +131,7 @@ export class AudatexHistoryAdapter {
     `;
 
     const responseText = await this.postSoapWithRetry(endpoint, body);
-    return this.parseGetDetailsXml(responseText);
+    return this.parseGetDetailsXml(responseText, input.vin);
   }
 
   private parseHasHistoryXml(xmlText: string): ClaimCheckResult {
@@ -168,7 +168,7 @@ export class AudatexHistoryAdapter {
     };
   }
 
-  private parseGetDetailsXml(xmlText: string): ClaimDetailsResult {
+  private parseGetDetailsXml(xmlText: string, requestedVin?: string): ClaimDetailsResult {
     const outerObj = xmlParser.parse(xmlText);
     const returnVal = outerObj["SOAP-ENV:Envelope"]?.["SOAP-ENV:Body"]?.["ns2:getDetailsResponse"]?.["ns2:getDetailsReturn"];
 
@@ -194,6 +194,8 @@ export class AudatexHistoryAdapter {
       : resultNode["claim"]
       ? [resultNode["claim"]]
       : [];
+
+    const wantedVin = String(requestedVin ?? "").trim().toUpperCase();
 
     const claims: DamageClaimDetail[] = rawClaims.map((c: any) => {
       const claimId = String(c["@_id"] || c["id"] || `claim-${Math.random().toString(36).substring(2, 9)}`);
@@ -260,6 +262,9 @@ export class AudatexHistoryAdapter {
         significantPartGroupCodes,
       });
 
+      // The claim's own VIN (full or masked) is only compared, never stored or logged.
+      const claimVin = nonEmptyText(c["vin"])?.toUpperCase();
+
       return {
         claimId,
         accidentDate: claimInner["accident-date"] ? String(claimInner["accident-date"]) : undefined,
@@ -277,6 +282,7 @@ export class AudatexHistoryAdapter {
         affectedZones,
         significantParts,
         damageAssessment,
+        isShortVinMatch: claimVin && wantedVin ? claimVin !== wantedVin : undefined,
       };
     });
 

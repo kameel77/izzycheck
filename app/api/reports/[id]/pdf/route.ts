@@ -1,6 +1,6 @@
 import React from "react";
 import { NextResponse } from "next/server";
-import { getCurrentUser, getFreshUser } from "../../../../../lib/auth.ts";
+import { requireUser } from "../../../../../lib/auth-user.ts";
 import { prisma } from "../../../../../lib/db.ts";
 import { buildReportPdfViewModel } from "../../../../../lib/pdf/report-pdf-view-model.ts";
 import pkg from "../../../../../package.json" with { type: "json" };
@@ -14,13 +14,9 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const sessionUser = await getCurrentUser();
-    if (!sessionUser) {
-      return NextResponse.json({ error: "Brak autoryzacji." }, { status: 401 });
-    }
-
-    const freshUser = await getFreshUser(sessionUser.userId).catch(() => null);
-    const effectiveUser = freshUser || sessionUser;
+    const auth = await requireUser();
+    if ("error" in auth) return auth.error;
+    const freshUser = auth.user;
 
     const { id } = await params;
 
@@ -39,14 +35,13 @@ export async function GET(
     }
 
     // Scoped RBAC: ADMIN, report owner, organization manager, or user with canViewOrgReports in same organization
-    const effectiveUserId = (effectiveUser as any).id || (effectiveUser as any).userId;
-    const isOwner = report.createdById === effectiveUserId;
-    const isAdmin = effectiveUser.role === "ADMIN";
+    const isOwner = report.createdById === freshUser.id;
+    const isAdmin = freshUser.role === "ADMIN";
     const isOrgManager =
-      effectiveUser.role === "MANAGER" &&
-      Boolean(effectiveUser.organizationId && report.organizationId && effectiveUser.organizationId === report.organizationId);
+      freshUser.role === "MANAGER" &&
+      Boolean(freshUser.organizationId && report.organizationId && freshUser.organizationId === report.organizationId);
     const isOrgUserWithPerm =
-      Boolean((effectiveUser as any).canViewOrgReports && effectiveUser.organizationId && report.organizationId && effectiveUser.organizationId === report.organizationId);
+      Boolean(freshUser.canViewOrgReports && freshUser.organizationId && report.organizationId && freshUser.organizationId === report.organizationId);
 
     if (!isOwner && !isAdmin && !isOrgManager && !isOrgUserWithPerm) {
       return NextResponse.json(
@@ -89,8 +84,8 @@ export async function GET(
     // Record Audit Event (no raw XML or PDF content)
     await prisma.auditEvent.create({
       data: {
-        userId: sessionUser.userId,
-        userEmail: sessionUser.email,
+        userId: freshUser.id,
+        userEmail: freshUser.email,
         action: "DOWNLOAD_REPORT_PDF",
         resource: `REPORT:${report.id}`,
         metadataJson: JSON.stringify({

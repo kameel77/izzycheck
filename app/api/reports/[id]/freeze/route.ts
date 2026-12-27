@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth-user";
 import { prisma } from "@/lib/db";
 import { finalizeReport } from "@/lib/reports/finalize";
 
@@ -8,10 +8,9 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await getCurrentUser();
-    if (!user) {
-      return NextResponse.json({ error: "Brak autoryzacji. Zaloguj się ponownie." }, { status: 401 });
-    }
+    const auth = await requireUser();
+    if ("error" in auth) return auth.error;
+    const user = auth.user;
 
     const resolvedParams = await params;
     const { id: reportId } = resolvedParams;
@@ -26,7 +25,7 @@ export async function POST(
     }
 
     // Strict RBAC Access Policy (same as GET /api/reports/[id]): ADMIN or report owner only
-    if (user.role !== "ADMIN" && report.createdById !== user.userId) {
+    if (user.role !== "ADMIN" && report.createdById !== user.id) {
       return NextResponse.json(
         { error: "Dostęp zabroniony. Nie posiadasz uprawnień do zatwierdzenia tego raportu." },
         { status: 403 }
@@ -65,13 +64,13 @@ export async function POST(
     // Record Audit Event: ACCEPT_AND_FREEZE_REPORT
     await prisma.auditEvent.create({
       data: {
-        userId: user.userId,
+        userId: user.id,
         userEmail: user.email,
         action: "ACCEPT_AND_FREEZE_REPORT",
         resource: `Report:${reportId}`,
         metadataJson: JSON.stringify({
           reportId,
-          operatorId: user.userId,
+          operatorId: user.id,
           operatorEmail: user.email,
           reason: trimmedReason || "Zatwierdzenie przez administratora",
           isAdmin,

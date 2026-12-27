@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser, getFreshUser, hashPassword } from "@/lib/auth";
+import { hashPassword } from "@/lib/auth";
+import { requireUser } from "@/lib/auth-user";
 import { prisma } from "@/lib/db";
 import { sendPasswordResetByAdminEmail } from "@/lib/mail/mailer";
 
@@ -8,15 +9,9 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const sessionUser = await getCurrentUser();
-    if (!sessionUser) {
-      return NextResponse.json({ error: "Brak autoryzacji." }, { status: 401 });
-    }
-
-    const freshUser = await getFreshUser(sessionUser.userId);
-    if (!freshUser || !freshUser.isActive) {
-      return NextResponse.json({ error: "Konto użytkownika jest nieaktywne." }, { status: 401 });
-    }
+    const auth = await requireUser();
+    if ("error" in auth) return auth.error;
+    const freshUser = auth.user;
 
     const isAuthorized = freshUser.role === "MANAGER" || freshUser.role === "ADMIN";
     if (!isAuthorized) {

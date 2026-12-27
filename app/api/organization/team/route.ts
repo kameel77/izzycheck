@@ -1,19 +1,14 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser, getFreshUser, hashPassword } from "@/lib/auth";
+import { hashPassword } from "@/lib/auth";
+import { requireUser } from "@/lib/auth-user";
 import { prisma } from "@/lib/db";
 import { sendUserInviteEmail } from "@/lib/mail/mailer";
 
 export async function GET(req: Request) {
   try {
-    const sessionUser = await getCurrentUser();
-    if (!sessionUser) {
-      return NextResponse.json({ error: "Brak autoryzacji." }, { status: 401 });
-    }
-
-    const freshUser = await getFreshUser(sessionUser.userId);
-    if (!freshUser || !freshUser.isActive) {
-      return NextResponse.json({ error: "Konto użytkownika jest nieaktywne." }, { status: 401 });
-    }
+    const auth = await requireUser();
+    if ("error" in auth) return auth.error;
+    const freshUser = auth.user;
 
     const isAuthorized = freshUser.role === "MANAGER" || freshUser.role === "ADMIN";
     if (!isAuthorized) {
@@ -76,19 +71,9 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const sessionUser = await getCurrentUser();
-    if (!sessionUser) {
-      return NextResponse.json({ error: "Brak autoryzacji." }, { status: 401 });
-    }
-
-    const freshUser = await getFreshUser(sessionUser.userId);
-    if (!freshUser || !freshUser.isActive) {
-      return NextResponse.json({ error: "Konto użytkownika jest nieaktywne." }, { status: 401 });
-    }
-
-    if (freshUser.role !== "ADMIN" && freshUser.organization && !freshUser.organization.isActive) {
-      return NextResponse.json({ error: "Twoja organizacja została zablokowana." }, { status: 403 });
-    }
+    const auth = await requireUser();
+    if ("error" in auth) return auth.error;
+    const freshUser = auth.user;
 
     const isAuthorized = freshUser.role === "MANAGER" || freshUser.role === "ADMIN";
     if (!isAuthorized) {

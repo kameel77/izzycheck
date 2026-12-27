@@ -433,6 +433,8 @@ export async function executeReportModule(
             hasHistory: checkRes.hasHistory,
             photosStatus: checkRes.photosStatus,
             advice: checkRes.advice,
+            isShortVin: checkRes.isShortVin,
+            isFullVin: checkRes.isFullVin,
           }),
         },
         false,
@@ -470,7 +472,10 @@ export async function executeReportModule(
           status: "SUCCEEDED",
           isNonRetryable: false,
           errorMessage: null,
-          responseMetadata: JSON.stringify({ claimsCount: detailsRes.claims.length }),
+          responseMetadata: JSON.stringify({
+            claimsCount: detailsRes.claims.length,
+            shortVinClaimIds: detailsRes.claims.filter((c: any) => c.isShortVinMatch === true).map((c: any) => c.claimId),
+          }),
         },
         detailsRes.claims.length > 0,
         async (tx: any) => {
