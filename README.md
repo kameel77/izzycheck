@@ -21,6 +21,11 @@ Kod źródłowy **nie zawiera żadnych wbudowanych haseł ani stałych kluczy JW
 - `AUDATEX_MARKET_CODE` (domyślnie `PL`) & `AUDATEX_LANGUAGE` (domyślnie `PL`).
 - `SMTP_HOST`, `SMTP_PORT` (domyślnie `587`), `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE` (`false`/`true`), `EMAIL_FROM`, `APP_URL`: opcjonalna konfiguracja SMTP (analogiczna do `izzy-crm`) do wysyłki zaproszeń dla nowych użytkowników, powiadomień o zmianie hasła oraz linków resetu hasła (`/reset-password`). Brak zmiennych SMTP wyłącza wysyłkę maili bez blokowania tworzenia kont.
 
+### Sesja i przekierowanie do logowania
+
+- Strony chroni `proxy.ts`: brak, nieprawidłowa lub wygasła sesja (`izzycheck_session`) przekierowuje na `/login`. Publiczne są tylko `/login` i `/credits/payment-return`.
+- Na już otwartej stronie `components/AuthRedirectGuard.tsx` przekierowuje na `/login`, gdy wywołanie API zwróci 401 (np. po wygaśnięciu sesji lub wylogowaniu w innej karcie). Wyjątki: `/api/auth/login` (błędne dane logowania) oraz strony publiczne.
+
 ---
 
 ## 🚀 Instrukcja Wdrożenia w Coolify v4
